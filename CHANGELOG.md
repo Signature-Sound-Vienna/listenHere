@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.157.0 -- Correction: slowed playback without the rumble
+
+* The audition's time-stretch runs in two bands split at 300 Hz: long grains with a wide search below, short grains above (after Driedger, Müller & Ewert, IEEE SPL 2014). At 50 % on Fledermaus the 60–120 Hz rumble goes from +8.6 to +1.2 dB, bass tones stay clean, and attacks come out 4.3 ms early instead of 8.4. Costs: 80 Hz attacks 19 ms early (8 before), faint fragments near hard edges, the worklet's copy of the audio doubles. 100 % is unchanged. Measurements and ruling: working-docs design-2026-11-30-two-band-stretch.md.
+* Testing: 60.1 pins the burst times and the edge fragments' measured level; specs 43 and 60 pass (91, Chromium).
+
 ### 0.155.0 -- Correction: clicks follow the music's level
 
 * In Clicks, each click's level follows half the music's level change in dB over the 0.3 s around its tick, never below −12 dB of the track level; the balance slider still sets the mix. On Fledermaus's 2,446 ticks the loudest 5 % had the click under the music (−0.7 dB at p5); now +5.6 dB.

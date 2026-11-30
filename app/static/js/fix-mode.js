@@ -494,6 +494,178 @@ function _setStripH(px) {
   if (_fix?.scoreless) _scorelessStripHeightPx = px;
   else _stripHeightPx = px;
 }
+
+// ---------------------------------------------------------------------------
+// Remembered settings (student usability feedback, ruled 2026-11-30): every
+// sticky setting above survives a reload, in ONE localStorage entry, written
+// whenever it changes (_savePrefsIfChanged, from each redraw and at pagehide).
+// Playback speed is deliberately left out: a page that opens slowed down
+// surprises. Four settings predate this and keep their own keys (Auto-page,
+// Auto-replay, Run-on, Refill); Reset settings clears those too.
+// ---------------------------------------------------------------------------
+
+const PREFS_KEY = "listenHere_fixPrefs";
+const PREFS_VERSION = 1;
+const _isBool = (v) => typeof v === "boolean";
+const _inRange = (lo, hi) => (v) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+const _oneOf = (list) => (v) => list.includes(v);
+const _pxOrNull = (v) => v === null || _inRange(40, 4000)(v);
+const _weightsOrNull = (v) =>
+  v === null ||
+  (v && typeof v === "object" && ["wave", "spec", "onset"].every((k) => _inRange(0, 1000)(v[k])));
+/** Each remembered setting: its name, how to read it, how to set it, and what
+ *  a stored value must look like to be taken (anything else keeps the default). */
+const PREF_FIELDS = [
+  ["balance", () => _audBalance, (v) => (_audBalance = v), _inRange(-1, 1)],
+  ["earMode", () => _earMode, (v) => (_earMode = v), _oneOf(["synth", "clicks"])],
+  ["clickMix", () => _clickMix, (v) => (_clickMix = v), _inRange(-1, 1)],
+  ["laneWave", () => _laneWave, (v) => (_laneWave = v), _isBool],
+  ["laneSpec", () => _laneSpec, (v) => (_laneSpec = v), _isBool],
+  ["laneOnset", () => _laneOnset, (v) => (_laneOnset = v), _isBool],
+  [
+    "refLaneOn",
+    () => ({ ..._refLaneOn }),
+    (v) => (_refLaneOn = { wave: v.wave, spec: v.spec, onset: v.onset }),
+    (v) => v && ["wave", "spec", "onset"].every((k) => _isBool(v[k])),
+  ],
+  ["refClickMode", () => _refClickMode, (v) => (_refClickMode = v), _oneOf(["seek", "add"])],
+  ["snapOnsets", () => _snapOnsets, (v) => (_snapOnsets = v), _isBool],
+  ["snapTarget", () => _snapTarget, (v) => (_snapTarget = v), _oneOf(["flux", "perceived"])],
+  [
+    "specCfg",
+    () => ({ ..._specCfg }),
+    (v) => (_specCfg = { ..._specCfg, ...v }),
+    (v) =>
+      v &&
+      [512, 1024, 2048, 4096].includes(v.nFft) &&
+      ["hann", "hamming", "blackman", "rect"].includes(v.window) &&
+      [0.5, 0.75, 0.875].includes(v.overlap) &&
+      [32, 64, 96, 128].includes(v.nMels) &&
+      ["mel", "log", "linear"].includes(v.scale) &&
+      _isBool(v.labels),
+  ],
+  [
+    "onset",
+    () => ({ ..._onsetSettings }),
+    (v) => (_onsetSettings = { hop: v.hop, smooth: v.smooth }),
+    (v) => !!_validDetector(v),
+  ],
+  [
+    "scoreZoom",
+    () => ({ ..._scoreZoom }),
+    (v) => (_scoreZoom = { mode: v.mode, pct: v.pct }),
+    (v) => v && ["fit", "width", "pct"].includes(v.mode) && _inRange(SCORE_ZOOM_MIN, SCORE_ZOOM_MAX)(v.pct),
+  ],
+  ["autoRealign", () => _autoRealign, (v) => (_autoRealign = v), _isBool],
+  // JSON has no Infinity: the "to next anchor" reach is stored as null.
+  [
+    "horizonSec",
+    () => (Number.isFinite(_horizonSec) ? _horizonSec : null),
+    (v) => (_horizonSec = v === null ? Infinity : v),
+    (v) => (v === null ? true : HORIZON_CHOICES.includes(v)),
+  ],
+  ["bendSec", () => _bendSec, (v) => (_bendSec = v), _oneOf(BEND_CHOICES)],
+  ["autoAnchor", () => _autoAnchor, (v) => (_autoAnchor = v), _isBool],
+  ["stripHeightPx", () => _stripHeightPx, (v) => (_stripHeightPx = v), _pxOrNull],
+  ["scorelessStripHeightPx", () => _scorelessStripHeightPx, (v) => (_scorelessStripHeightPx = v), _pxOrNull],
+  ["laneWeights", () => (_laneWeights ? { ..._laneWeights } : null), (v) => (_laneWeights = v && { ...v }), _weightsOrNull],
+  ["refLaneWeights", () => (_refLaneWeights ? { ..._refLaneWeights } : null), (v) => (_refLaneWeights = v && { ...v }), _weightsOrNull],
+];
+
+function _prefsSnapshot() {
+  const out = { v: PREFS_VERSION };
+  for (const [k, get] of PREF_FIELDS) out[k] = get();
+  return out;
+}
+
+/** Take each stored value that passes its check; the rest keep the default.
+ *  Returns how many were taken (test surface). */
+function _applyPrefs(obj) {
+  let taken = 0;
+  if (!obj || typeof obj !== "object") return taken;
+  for (const [k, , set, valid] of PREF_FIELDS) {
+    if (!(k in obj)) continue;
+    let ok = false;
+    try {
+      ok = !!valid(obj[k]);
+    } catch (_) {}
+    if (ok) {
+      set(obj[k]);
+      taken++;
+    }
+  }
+  return taken;
+}
+
+/** The defaults, captured before anything stored is applied (Reset's target). */
+const _PREF_DEFAULTS = _prefsSnapshot();
+let _prefsSaved = null; // the JSON last written (or read), so unchanged frames write nothing
+let _prefsTaken = 0;
+(() => {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw === null) return;
+    _prefsSaved = raw;
+    const obj = JSON.parse(raw);
+    if (obj?.v === PREFS_VERSION) _prefsTaken = _applyPrefs(obj);
+  } catch (_) {}
+})();
+
+function _savePrefsIfChanged() {
+  try {
+    const json = JSON.stringify(_prefsSnapshot());
+    if (json === _prefsSaved) return;
+    localStorage.setItem(PREFS_KEY, json);
+    _prefsSaved = json;
+  } catch (_) {}
+}
+try {
+  window.addEventListener("pagehide", () => _savePrefsIfChanged());
+} catch (_) {}
+
+/** The settings' own older keys, cleared by Reset with the entry above. */
+const PREF_OWN_KEYS = ["fix-auto-page", "fix-auto-replay", "fix-run-on", REFILL_STORE_KEY];
+
+/**
+ * Reset settings: every remembered setting back to its default, the stored
+ * copies removed (collapsed fieldsets included), and the open session reopened
+ * on the same entry and page so the screen is built afresh from the defaults.
+ * Refused while fixes wait for Re-align: closing would refill them first.
+ */
+async function _resetPrefs() {
+  const f = _fix;
+  if (!f) return false;
+  if (f.pending.length) {
+    _announce("Re-align the pending fixes first: reopening the screen would refill them.");
+    return false;
+  }
+  const { entryFile, page } = f;
+  const selIx = f.selGroupIx;
+  try {
+    localStorage.removeItem(PREFS_KEY);
+    for (const k of PREF_OWN_KEYS) localStorage.removeItem(k);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("fieldset-collapsed-fix-")) localStorage.removeItem(k);
+    }
+  } catch (_) {}
+  _applyPrefs(_PREF_DEFAULTS);
+  _pageOnly = false;
+  _replaySuppressed = false;
+  _runOnSec = 2;
+  _refillChoice = "auto";
+  _prefsSaved = null;
+  exitFixMode();
+  await enterFixMode(entryFile);
+  const g = _fix;
+  if (!g) return false;
+  if (g.page !== page) _gotoPage(page);
+  if (g.groups[selIx]) _select(selIx, { seek: false });
+  _savePrefsIfChanged();
+  _announce("Correction settings reset to their defaults.");
+  g.lastReset = { at: Date.now() }; // test surface
+  return true;
+}
 /** A running "move to nearest onset" batch: its commits collect into ONE
  *  history entry and replay once at the end. */
 let _batch = null;
@@ -3043,7 +3215,25 @@ function _buildDom(contentEl, waveformsEl) {
   }
   fsEdits.body.append(undoRow, gapRow, anchorRow, autoRow, realignRow, horizonRow, bendRow);
   if (!f.scoreless) fsEdits.body.append(refillRow);
-  navBody.append(title, chip, fsScore.fs, fsPlayback.fs, fsSnap.fs, fsLanes.fs, fsEdits.fs);
+  // Reset settings: a quiet control under the fieldsets, apart from the edit
+  // buttons (Revert undoes alignment edits; this touches only the settings).
+  const resetPrefsBtn = document.createElement("button");
+  resetPrefsBtn.type = "button";
+  resetPrefsBtn.id = "fix-reset-prefs";
+  resetPrefsBtn.className = "fix-reset-prefs";
+  resetPrefsBtn.textContent = "Reset settings";
+  resetPrefsBtn.title =
+    "Put every correction setting — lanes and their sizes, spectrogram, snap, playback, " +
+    "re-alignment — back to its default, and forget the remembered ones. Alignment edits " +
+    "are not touched.";
+  resetPrefsBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  resetPrefsBtn.addEventListener("click", () => {
+    _resetPrefs().catch((err) => console.error("fix mode: reset settings failed:", err));
+  });
+  navBody.append(title, chip, fsScore.fs, fsPlayback.fs, fsSnap.fs, fsLanes.fs, fsEdits.fs, resetPrefsBtn);
+  // Any control's change is saved once its own handler has run (some switches
+  // never redraw, so the per-frame save alone would wait for pagehide).
+  navBody.addEventListener("change", () => setTimeout(_savePrefsIfChanged, 0));
   _borrowNavActions({ "undo-btn": undoRow, "redo-btn": undoRow }, fsEdits.body);
 
   const score = document.createElement("div");
@@ -4082,6 +4272,7 @@ function _scheduleRedraw() {
       _growStripWindow();
     }
     _redrawOverlays();
+    _savePrefsIfChanged();
   });
 }
 
@@ -10662,6 +10853,15 @@ export function fixTestState() {
     runOnSec: _runOnSec,
     runOnBand: f.runOnBand ? { ...f.runOnBand } : null,
     laneWave: _laneWave,
+    prefsTaken: _prefsTaken,
+    prefsStored: (() => {
+      try {
+        return JSON.parse(localStorage.getItem(PREFS_KEY));
+      } catch (_) {
+        return null;
+      }
+    })(),
+    lastReset: f.lastReset ?? null,
     laneSpec: _laneSpec,
     laneOnset: _laneOnset,
     snapOnsets: _snapOnsets,

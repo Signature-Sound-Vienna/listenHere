@@ -1,5 +1,11 @@
 # Listen Here! CHANGELOG.md
 
+### 0.153.0 -- Correction: settings remembered across reloads
+
+* Correction mode remembers its settings across reloads: lanes and their sizes, spectrogram and onset detector, snap, score zoom, balance and Synth / Clicks, reach, bend, and the auto switches. Playback speed is not remembered. A stored value that fails its check keeps the default.
+* "Reset settings", under the side panel's fieldsets, restores every default and forgets the stored settings, reopening the session on the same page; alignment edits are untouched. It waits while fixes wait for Re-align.
+* Testing: 43.87 new; specs 42 and 43 pass (129, Chromium).
+
 ### 0.151.0 -- Correction: a waveform switch
 
 * Lanes → Waveform turns the recording's waveform lane off and on (remembered). Off, the strip keeps its height and the spectrogram and onset lanes take the room; the score and the ticks do not move.

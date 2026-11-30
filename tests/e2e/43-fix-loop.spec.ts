@@ -1171,6 +1171,88 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect((await fixState(page)).runOnSec).toBe(5);
   });
 
+  test('43.87 the correction settings survive a reload (a stored value that fails its check keeps the default); Reset settings restores every default, forgets the stored ones, and keeps the page; it waits while fixes wait for Re-align', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    expect(st.prefsTaken).toBe(0);
+    // Change one of each kind: a lane, a select, a sticky Infinity, a switch,
+    // and two settings that keep their own older keys.
+    await page.click('#fix-lane-onset');
+    await page.selectOption('#fix-spec-nfft', '4096');
+    await page.selectOption('#fix-horizon', 'Infinity');
+    await page.click('#fix-snap-onsets');
+    await page.click('#fix-auto-page');
+    await page.selectOption('#fix-run-on', '5');
+    await page.waitForFunction(
+      () => {
+        const p = (window as any)._listenTest.fix.prefsStored;
+        return p?.specCfg?.nFft === 4096 && p.snapOnsets === false && p.horizonSec === null;
+      },
+    );
+    st = await fixState(page);
+    expect(st.prefsStored).toMatchObject({ v: 1, laneOnset: false, snapOnsets: false, horizonSec: null });
+    expect(st.prefsStored).not.toHaveProperty('speed');
+    // A hand-damaged entry: the bad field keeps its default, the rest are taken.
+    await page.evaluate(() => {
+      const k = 'listenHere_fixPrefs';
+      const o = JSON.parse(localStorage.getItem(k)!);
+      o.bendSec = 99;
+      localStorage.setItem(k, JSON.stringify(o));
+    });
+    // Reload.
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    st = await fixState(page);
+    expect(st.laneOnset).toBe(false);
+    expect(st.horizonSec).toBe(Infinity);
+    expect(st.bendSec).toBe(0.6); // 99 failed its check
+    await expect(page.locator('#fix-spec-nfft')).toHaveValue('4096');
+    await expect(page.locator('#fix-snap-onsets')).not.toBeChecked();
+    await expect(page.locator('#fix-auto-page')).not.toBeChecked();
+    await expect(page.locator('#fix-run-on')).toHaveValue('5');
+    // Reset, from page 2: the defaults, nothing stored but the defaults, same page.
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 2);
+    await page.click('#fix-reset-prefs');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastReset !== null, undefined, {
+      timeout: 30_000,
+    });
+    await page.waitForFunction(() => (window as any)._listenTest.fix.ticksOnPage > 0);
+    st = await fixState(page);
+    expect(st.page).toBe(2);
+    expect(st.laneOnset).toBe(true);
+    expect(st.horizonSec).toBe(30);
+    expect(st.runOnSec).toBe(2);
+    expect(st.pageOnly).toBe(false);
+    await expect(page.locator('#fix-spec-nfft')).toHaveValue('2048');
+    await expect(page.locator('#fix-snap-onsets')).toBeChecked();
+    expect(st.prefsStored).toMatchObject({ laneOnset: true, horizonSec: 30, specCfg: { nFft: 2048 } });
+    expect(
+      await page.evaluate(() => ['fix-auto-page', 'fix-run-on'].map((k) => localStorage.getItem(k))),
+    ).toEqual([null, null]);
+    // A fix waiting for Re-align: Reset refuses rather than refill it.
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.click('#fix-auto-realign');
+    for (let k = 0; k < 2; k++) await page.click('.fix-onset-next');
+    await dragSelectedTick(page, 40);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.pending.length === 1);
+    const resetAt = (await fixState(page)).lastReset.at;
+    await page.click('#fix-reset-prefs');
+    st = await fixState(page);
+    expect(st.active).toBe(true);
+    expect(st.lastReset.at).toBe(resetAt);
+    expect(st.pending).toHaveLength(1);
+    expect(st.lastAnnounce).toMatch(/Re-align the pending fixes first/);
+  });
+
   test('43.22 a drag beside an existing anchor still remaps the dragged event\'s own offset', async ({
     page,
   }) => {

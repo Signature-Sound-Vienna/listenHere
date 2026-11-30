@@ -74,6 +74,21 @@ async function twoPlayableYears(page: Page) {
 }
 
 /**
+ * Bring a year's decade onto the timeline (spec 62) so its column can be
+ * tapped: the chooser shows one decade at a time.
+ */
+async function showYear(page: Page, i: number, year: number) {
+  const sel = `${vpSel(i)} .vp-chooser[data-view="years"]`;
+  const p = await page
+    .locator(`${sel} .yv-cell[data-year="${year}"]`)
+    .evaluate((el) => (el.closest('.tl-page') as HTMLElement).dataset.page);
+  await page.click(`${sel} .tl-chip[data-page="${p}"]`);
+  await expect
+    .poll(() => page.evaluate((i) => (window as any)._exhibitTest.timeline(i), i))
+    .toMatchObject({ page: Number(p), settled: true });
+}
+
+/**
  * Local-frame boxes, relative to the half: offsets are layout values, so the
  * stage's rotation does not enter. Returns {top, bottom, left, width, height}.
  */
@@ -222,6 +237,7 @@ test.describe('61. The explorer zone', () => {
     await awaitConcerts(page);
     const v = vpSel(0);
     const [year] = await twoPlayableYears(page);
+    await showYear(page, 0, year);
     await page.click(`${v} .vp-chooser[data-view="years"] .yv-cell[data-year="${year}"]`);
     await expect.poll(async () => (await zone(page, 0)).card).toBe('years');
     expect(await zone(page, 0)).toEqual({ tab: 'years', open: true, card: 'years', panelOpen: false, slotOpen: true });
@@ -259,6 +275,7 @@ test.describe('61. The explorer zone', () => {
     const v = vpSel(0);
     const [year] = await twoPlayableYears(page);
     const cell = `${v} .vp-chooser[data-view="years"] .yv-cell[data-year="${year}"]`;
+    await showYear(page, 0, year);
     await page.click(cell);
     await expect.poll(async () => (await zone(page, 0)).card).toBe('years');
 

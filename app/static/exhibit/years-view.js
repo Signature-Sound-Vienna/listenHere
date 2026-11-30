@@ -29,14 +29,17 @@
 // between. That `source` is no longer DRAWN (user, 2026-09-18): which archive
 // vouches for an encore is the museum's bookkeeping, not a visitor's reading.
 //
-// KIOSK RULE: nothing scrolls. The grid is nine decade rows of ten finger-sized
-// cells; the programme lists in two columns and is clipped rather than scrolled
-// if it ever overflows — spec 45 measures the longest one at the iPad geometry.
+// KIOSK RULE (the overlay): nothing scrolls. The grid is nine decade rows of ten
+// finger-sized cells; the programme lists in two columns and is clipped rather
+// than scrolled if it ever overflows — spec 45 measures the longest one at the
+// iPad geometry. The split layout's chooser is instead the paging decade
+// timeline (timeline.js, spec 62), and its card drag-scrolls (drag-scroll.js).
 
 import { portraitAbout, resolveText, t } from "./strings.js";
 import { acknowledgeThen, initials } from "./middle-band.js";
 import { createDyk } from "./dyk.js";
 import { createExplorerShell, pulseShellHint, removeShell } from "./explorer-shell.js";
+import { createTimeline } from "./timeline.js";
 
 /**
  * @param {object} opts
@@ -89,7 +92,10 @@ export function createYearsView({
   heading.className = "yv-heading";
   heading.textContent = t("years.heading", language);
 
-  const grid = buildGrid(concerts, language, dyk);
+  // The split layout's chooser is the paging decade timeline (step D, 0.134.0);
+  // the overlay keeps its grid, the A/B baseline. Both answer onPick and paint.
+  const timeline = layout === "split" ? createTimeline({ concerts, language, dyk, portraitUrl }) : null;
+  const grid = timeline ?? buildGrid(concerts, language, dyk);
   const detail = document.createElement("section");
   detail.className = "yv-detail";
 
@@ -149,6 +155,8 @@ export function createYearsView({
     chooserEl,
     cardEl,
     select,
+    /** The split layout's timeline (main.js installs its finger), else null. */
+    timeline,
     state: () => ({ year: selected, available: true }),
     // Re-measure the programme's fit once the overlay is actually in the
     // document: the first card is built before main.js mounts the layer, so
@@ -158,9 +166,11 @@ export function createYearsView({
       const ol = layout === "split" ? null : detail.querySelector(".yv-programme");
       if (ol) fitProgramme(ol);
       story.remeasure();
+      timeline?.refit();
     },
     destroy: () => {
       unsubscribe?.();
+      timeline?.destroy();
       removeShell(shell);
     },
   };

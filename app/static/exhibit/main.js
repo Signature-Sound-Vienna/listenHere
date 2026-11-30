@@ -1065,11 +1065,12 @@ async function setZoneView(vp, name, opening = {}) {
       vp.zoneBodyEl.appendChild(handle.chooserEl);
       handle.cardEl.hidden = true;
       vp.sideSlotEl.appendChild(handle.cardEl);
-      // The card scrolls under the finger through the turned stage, where
-      // native touch scrolling does not reach (drag-scroll.js).
-      attachDragScroll(handle.cardEl, () =>
-        rotationFor(config, vp.index) + (Number(config.stageRotation) || 0),
-      );
+      // The card scrolls, and the year timeline pages, under the finger through
+      // the turned stage, where native touch scrolling does not reach (both by
+      // finger-drag.js's rules).
+      const turn = () => rotationFor(config, vp.index) + (Number(config.stageRotation) || 0);
+      attachDragScroll(handle.cardEl, turn);
+      handle.timeline?.attach(turn);
     }
     handle.chooserEl.hidden = vp.explorerTab !== name;
   } else if (withCard) {
@@ -1205,6 +1206,9 @@ window._exhibitTest = {
       slotOpen: vp.el.dataset.sideOpen === "1",
     };
   },
+  // The zone's year timeline (timeline.js): page, offset, settle, selection,
+  // runs, and the last release's decision; null outside the zone or unbuilt.
+  timeline: (i) => viewports[i]?.views.years?.timeline?.state() ?? null,
   // The tour (roadmap 27): the half's tour object, or null when ?tour is off.
   tour: (i) => viewports[i]?.tour ?? null,
   ready: new Promise((resolve) => {

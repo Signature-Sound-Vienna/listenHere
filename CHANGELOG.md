@@ -1,5 +1,14 @@
 # Listen Here! CHANGELOG.md
 
+### 0.134.0 -- The exhibit's year timeline
+* In `?explorers=zone`, By year is a horizontal timeline, one decade per page (1939 on the 1940s page); the overlay keeps its grid.
+* Each column shows the year, its ♪ and story marks, and, for a one-year conductor, portrait and surname; a run of two or more years is one band with one label.
+* A run's label stays at the timeline's leading edge while its band slides under it, through drags and settles (Boskovsky across 1955–79), until the band's end pushes it out.
+* The track follows a finger along its own axis through the turned stage and turns at most one decade on release, at 18 % of the width or 0.35 px/ms; a rubber band at both ends; a JS-driven 320 ms settle.
+* Decade chips jump between pages; the page follows the selected year (taps, band taps, interlinks, the attract sweep), keyboard focus, and one wheel gesture per decade.
+* `finger-drag.js` holds the gesture rules the card's drag-scroll and the timeline share; a finger that rests before lifting is no longer a flick.
+* Testing: new spec 62 (62.1–62.7); 61.4 and 61.5 page to their year first. Specs 61 and 62 passed 34 of 34 on Chromium and Firefox. Full suite on both browsers: 1382 passed, 4 skipped, 8 failed: six among the 13 known (Firefox 43.32, 45.7, 45.11, 49.1, 49.4, and 50.3); 62.4, a boot race in the spec, since fixed (spec 62 then 42 of 42 over three repeats); and Chromium 43.59, a fix-mode flake this change does not touch (1 of 3 alone).
+
 ### 0.133.0 -- Illustrated conductor portraits
 * The 18 conductor medallions are AI-generated illustrations made from their Wikimedia Commons photographs, in one warm storybook style (museum feedback: the photo set looked incoherent). The three placeholders are unchanged.
 * Generated locally with Qwen-Image-Edit-2511 (Apache 2.0). `tools/portrait_restyle/` holds the pipeline, the prompts, authored appearance facts for black-and-white sources, the chosen render per sitter (`selection.json`), and every render's recipe (`renders.jsonl`).

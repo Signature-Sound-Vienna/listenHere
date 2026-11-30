@@ -1067,6 +1067,110 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect((await fixState(page)).pageOnly).toBe(true);
   });
 
+  test('43.85 a tick press during Auto-page playback holds that playback: the page does not turn, the selection stays, playback runs on past the page end and stops back at it; the next play releases the hold', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await expect(page.locator('#fix-auto-page')).toBeChecked();
+    await page.selectOption('#fix-run-on', '1');
+    let st = await fixState(page);
+    expect(st.runOnSec).toBe(1);
+    expect(st.playHeld).toBe(false);
+    expect(st.runOnBand).toBeNull(); // Auto-page on, unheld: no veil
+    const win = st.pageWindow;
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, win.endT - 0.6);
+    // Once the follower has the page's last onsets selected, press and release
+    // the selected tick (no move): a click-select.
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.aud.time > t, win.endT - 0.45);
+    st = await fixState(page);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    await page.mouse.click(box.x + st.selTickX, box.y + box.height / 2);
+    st = await fixState(page);
+    const sel = st.selGroup;
+    expect(st.playHeld).toBe(true);
+    // The veil shows the hold (painted on the next frame).
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand !== null);
+    // Track the furthest playback position until it stops by itself.
+    const maxT = await page.evaluate(async () => {
+      const f = () => (window as any)._listenTest.fix;
+      let m = 0;
+      const t0 = performance.now();
+      while (f().aud.playing && performance.now() - t0 < 15_000) {
+        m = Math.max(m, f().aud.time);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return m;
+    });
+    st = await fixState(page);
+    expect(st.aud.playing).toBe(false);
+    expect(st.page).toBe(1); // never turned
+    expect(st.selGroup).toBe(sel); // the follower left the selection alone
+    expect(maxT).toBeGreaterThan(win.endT + 0.7); // it ran on…
+    expect(maxT).toBeLessThan(win.endT + 1.3);
+    expect(Math.abs(st.aud.time - win.endT)).toBeLessThan(0.05); // …and stopped back at the end
+    // Space: a play the user starts is not held, and Auto-page turns the page.
+    await page.keyboard.press('Space');
+    st = await fixState(page);
+    expect(st.playHeld).toBe(false);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 2, undefined, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.86 the run-on: the strip makes room for it past the page end, the veil marks it whenever the page will not turn, off clamps at the page end at once, and the choice is remembered across a reload', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    expect(st.runOnSec).toBe(2); // the default
+    const win = st.pageWindow;
+    expect(st.stripWindow.t1).toBeGreaterThanOrEqual(win.endT + 2);
+    // Auto-page off: the page will not turn, so the veil is up without a hold.
+    await page.click('#fix-auto-page');
+    st = await fixState(page);
+    expect(st.playHeld).toBe(false);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand !== null);
+    // Off: no veil, and playback stops at the page end itself.
+    await page.selectOption('#fix-run-on', '0');
+    st = await fixState(page);
+    expect(st.runOnSec).toBe(0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand === null);
+    const maxT = await page.evaluate(async (t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      const f = () => (window as any)._listenTest.fix;
+      ct.seek(t);
+      ct.play();
+      let m = 0;
+      const t0 = performance.now();
+      while (f().aud.playing && performance.now() - t0 < 15_000) {
+        m = Math.max(m, f().aud.time);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return m;
+    }, win.endT - 0.4);
+    expect(maxT).toBeLessThan(win.endT + 0.15);
+    st = await fixState(page);
+    expect(st.page).toBe(1);
+    // Remembered through a fresh load.
+    await page.selectOption('#fix-run-on', '5');
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await expect(page.locator('#fix-run-on')).toHaveValue('5');
+    expect((await fixState(page)).runOnSec).toBe(5);
+  });
+
   test('43.22 a drag beside an existing anchor still remaps the dragged event\'s own offset', async ({
     page,
   }) => {
@@ -1742,6 +1846,9 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     await installWorkerStub(page);
     await enterFix(page);
     await waitLoopReady(page);
+    // No run-on room: on this short fixture page its 2 s would pack the ticks
+    // closer than the hit radius, and the marquee's start would land on one.
+    await page.selectOption('#fix-run-on', '0');
     for (let k = 0; k < 5; k++) await page.click('.fix-onset-next');
     let st = await fixState(page);
     const sel = st.selGroup;

@@ -390,6 +390,20 @@ function _savePrefBool(key, on) {
  *  instead of turning it. Offered as its inverse, "Auto-page" (on by
  *  default), and remembered across reloads (user, 2026-11-04). */
 let _pageOnly = !_prefBool("fix-auto-page", true);
+/** How far playback runs on past the page end when the page does not turn
+ *  (Auto-page off, or a held playback): context to hear, without the score
+ *  flipping (student usability feedback, ruled 2026-11-30). Remembered. The
+ *  default is a quarter of a typical page: Fledermaus's 61 pages last 7.6 s
+ *  at the median, 5.3 s at the 10th percentile, 3.7 s at the shortest. */
+const RUN_ON_CHOICES = [0, 1, 2, 5];
+let _runOnSec = (() => {
+  try {
+    const v = Number(localStorage.getItem("fix-run-on"));
+    return localStorage.getItem("fix-run-on") !== null && RUN_ON_CHOICES.includes(v) ? v : 2;
+  } catch (_) {
+    return 2;
+  }
+})();
 /** Suppress the AUTO-replay after a commit — offered as its inverse,
  *  "Auto-replay" (on by default), remembered like Auto-page. The commit
  *  itself always happens: it is being dragged back through the span that
@@ -1143,7 +1157,7 @@ export async function enterFixMode(entryFile) {
     realignBusy: false,
     soundingGroupIx: null,
     followFloor: null, // { ix, untilT } — holds the follower after a seek
-    pageOnlyPassUntilT: null, // a replay may cross pages until here
+    playHeld: false, // a marker interaction holds this playback (_holdPlayback)
     keydownHandler: null,
     keyupHandler: null,
     blurHandler: null,
@@ -2302,7 +2316,7 @@ function _buildDom(contentEl, waveformsEl) {
     (on) => {
       _pageOnly = !on;
       _savePrefBool("fix-auto-page", on);
-      if (_fix) _fix.pageOnlyPassUntilT = null;
+      _scheduleRedraw(); // the run-on veil
     },
   );
 
@@ -2771,7 +2785,30 @@ function _buildDom(contentEl, waveformsEl) {
   fsScore.body.append(pageCtl);
   if (sectionSel) fsScore.body.append(sectionSel);
   const fsPlayback = fieldset("fix-fs-playback", "Playback", "Collapse / expand playback options");
-  fsPlayback.body.append(pageOnlyRow, replayRow, speed, earRow, balance);
+  const runOnSel = mkSelect(
+    "fix-run-on",
+    "When the page does not turn — Auto-page off, or after you work on a tick during " +
+      "playback — playback runs on this far past the page end for context, then " +
+      "stops back at the page end",
+    RUN_ON_CHOICES.map((s) => [String(s), s > 0 ? `${s} s` : "off"]),
+    _runOnSec,
+    (v) => {
+      _runOnSec = Number(v);
+      try {
+        localStorage.setItem("fix-run-on", String(_runOnSec));
+      } catch (_) {}
+      if (_fix) _updateStripWindow();
+      _scheduleRedraw();
+    },
+  );
+  const runOnRow = document.createElement("div");
+  runOnRow.className = "fix-nav-row fix-run-on-row";
+  const runOnLabel = document.createElement("label");
+  runOnLabel.htmlFor = "fix-run-on";
+  runOnLabel.textContent = "Run-on";
+  runOnLabel.title = runOnSel.title;
+  runOnRow.append(runOnLabel, runOnSel);
+  fsPlayback.body.append(pageOnlyRow, runOnRow, replayRow, speed, earRow, balance);
   const fsSnap = fieldset("fix-fs-snap", "Snap to onsets", "Collapse / expand the snap-to-onset controls");
   // The onset detector (UI note 6): hop and smoothing of the onset curve,
   // whose peaks are the snap targets and, score-less, the ticks. With a score
@@ -3902,7 +3939,18 @@ function _pageTimes(page) {
  * page's last bar on the next).
  */
 function _pageWindow() {
-  return _paddedPageWindow(_pageTimes, _fix.stripSource?.duration || 0);
+  const f = _fix;
+  const dur = f.stripSource?.duration || 0;
+  const w = _paddedPageWindow(_pageTimes, dur);
+  // Room for the run-on past the page end, whether or not the page will turn
+  // this time: a playback that becomes held must not rescale the strip.
+  if (_runOnSec > 0 && f.page < f.pageCount) {
+    const s = _pageTimeSlice();
+    if (s && Number.isFinite(s.endT)) {
+      w.t1 = Math.max(w.t1, Math.min(s.endT + _runOnSec + 0.1, dur || Infinity));
+    }
+  }
+  return w;
 }
 
 /**
@@ -4973,6 +5021,7 @@ function _onRefClick(e) {
     return;
   }
   if (_refAddMode(e.shiftKey)) {
+    _holdPlayback();
     const p = _refAddPoint(view, x, e.altKey);
     if (p.dupIx !== -1) {
       _select(p.dupIx, { seek: false });
@@ -5043,6 +5092,7 @@ function _onRefMarqueeUp(f) {
     }
   }
   f.multiSel = new Set(picked);
+  _holdPlayback();
   if (picked.length && !f.multiSel.has(f.selGroupIx)) _select(picked[0], { seek: false });
   _scheduleRedraw();
 }
@@ -5706,6 +5756,28 @@ function _redrawOverlays() {
     gapBands++;
   }
   f.gapBands = gapBands;
+  // The run-on: when the page will not turn (Auto-page off, or a held
+  // playback), the stretch played past the page end is veiled, with a rule
+  // at the page end — so the veil appearing also says the playback is held.
+  f.runOnBand = null;
+  if (_pagesHeld() && _runOnSec > 0 && f.page < f.pageCount) {
+    const s = _pageTimeSlice();
+    const xa = s && Number.isFinite(s.endT) ? _timeToStripX(s.endT) : null;
+    const xb = xa === null ? null : _timeToStripX(s.endT + _runOnSec);
+    if (xa !== null && xb !== null) {
+      const a = Math.max(0, xa);
+      const b = Math.min(w, xb);
+      if (b - a >= 1) {
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = "#808080";
+        ctx.fillRect(a, 0, b - a, wb);
+        ctx.globalAlpha = 0.7;
+        ctx.fillRect(Math.round(a), 0, 1, wb);
+        f.runOnBand = { x0: a, x1: b }; // test surface
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
   // Spans waiting for Re-align (auto re-align off): a tinted band from each
   // pinned fix to where its refill will reach — the next anchor or the
   // horizon, as they stand now — so what the button will change is on screen.
@@ -5994,7 +6066,6 @@ function _select(ix, { seek = false } = {}) {
       // the very next preroll frame would re-select the PREVIOUS group and
       // yank the user's choice away.
       f.followFloor = { ix, untilT: t };
-      f.pageOnlyPassUntilT = null; // an explicit selection ends any pass
       _audSeek(Math.max(0, t - SEEK_PREROLL_SEC));
     }
   }
@@ -6031,6 +6102,7 @@ function _onScoreClick(e) {
  *  select and seek; with Shift, toggle it in the multi-selection. */
 function _clickGroup(ix, shift) {
   const f = _fix;
+  _holdPlayback();
   if (shift) {
     if (f.multiSel.has(ix)) f.multiSel.delete(ix);
     else f.multiSel.add(ix);
@@ -6135,6 +6207,7 @@ function _onTickMouseDown(e) {
   const rect = f.els.ticks.getBoundingClientRect();
   const x = e.clientX - rect.x;
   const hit = _tickHit(x);
+  if (hit !== -1) _holdPlayback();
   if (hit === -1) {
     // Empty strip: a marquee selects the ticks it spans; a plain click clears
     // the selection and seeks there.
@@ -6332,6 +6405,7 @@ function _onMarqueeUp(e) {
     if (gx !== null && gx >= a && gx <= b) picked.push(f.groups.indexOf(g));
   }
   f.multiSel = new Set(picked);
+  _holdPlayback();
   if (picked.length && !f.multiSel.has(f.selGroupIx)) _select(picked[0], { seek: false });
   _scheduleRedraw();
 }
@@ -7266,6 +7340,27 @@ function _pageTimeSlice() {
   return { startT, endT };
 }
 
+/**
+ * A marker interaction (a press or click on a tick, a score note, a marquee,
+ * an edit key, a fix's replay) holds the playback it happens in: the page no
+ * longer turns, the playback stops at the page end as with Auto-page off, and
+ * the follower leaves the selection where the user put it. Auto-page itself
+ * stays on; the next play the user starts (play button, Space) releases the
+ * hold (student usability feedback, ruled by the user 2026-11-30: the page
+ * used to turn on the mouseup that ended a drag).
+ */
+function _holdPlayback() {
+  const f = _fix;
+  if (!f) return;
+  if (!f.playHeld) _scheduleRedraw(); // the run-on veil shows the hold
+  f.playHeld = true;
+}
+
+/** Whether playback stops at the page end: Auto-page off, or a held playback. */
+function _pagesHeld() {
+  return _pageOnly || !!_fix?.playHeld;
+}
+
 /** In page-only mode an explicit play starts inside the page: a position
  *  outside the current page's slice snaps to its first onset − preroll. */
 function _snapIntoPage() {
@@ -7276,7 +7371,6 @@ function _snapIntoPage() {
   if (pos >= w.startT - SEEK_PREROLL_SEC - 0.05 && pos < w.endT - 0.05) return;
   const ix = _groupIxAtTime(w.startT);
   if (ix !== -1) f.followFloor = { ix, untilT: w.startT };
-  f.pageOnlyPassUntilT = null;
   _audSeek(Math.max(0, w.startT - SEEK_PREROLL_SEC));
 }
 
@@ -7285,6 +7379,8 @@ function _audToggle() {
   if (!a?.ready) return;
   if (a.playing) _audPause();
   else {
+    if (_fix.playHeld) _scheduleRedraw();
+    _fix.playHeld = false; // a play the user starts is not held
     if (_pageOnly) _snapIntoPage();
     _audPlay();
   }
@@ -7423,23 +7519,24 @@ function _followPlayback() {
   } else if (floor) {
     f.followFloor = null;
   }
-  if (f.pageOnlyPassUntilT !== null && t >= f.pageOnlyPassUntilT - 1e-3) {
-    f.pageOnlyPassUntilT = null;
-  }
-  // Page-only playback: pause at the page boundary instead of turning the
-  // page — unless a commit replay is deliberately crossing.
-  if (
-    _pageOnly &&
-    f.pageOnlyPassUntilT === null &&
-    f.groups[ix].page > f.page
-  ) {
+  // Page-only playback (Auto-page off, or held): pause at the page boundary
+  // instead of turning the page.
+  if (_pagesHeld() && f.groups[ix].page > f.page) {
+    // The run-on: past the page end, playback goes on for _runOnSec with the
+    // page and the selection left alone, then stops back at the page end.
+    const endT = _pageTimeSlice()?.endT ?? _groupStripTime(f.groups[ix]);
+    if (t < endT + _runOnSec) {
+      _setSounding(false);
+      return;
+    }
     _audPause();
-    _audSeek(Math.max(0, _groupStripTime(f.groups[ix]) - 0.01));
+    _audSeek(Math.max(0, endT - 0.01));
     return;
   }
   // A pressed tick owns the selection until it is released: following here
-  // would take the grabbed onset's highlight away mid-drag.
-  if (f.drag && !f.drag.keyboard && ix !== f.selGroupIx) {
+  // would take the grabbed onset's highlight away mid-drag. A held playback
+  // leaves it where the user put it for the rest of the playback.
+  if (((f.drag && !f.drag.keyboard) || f.playHeld) && ix !== f.selGroupIx) {
     _setSounding(false);
     return;
   }
@@ -8299,12 +8396,10 @@ async function _commitAnchor(groupIx, t, kind) {
   _lastReplay = {
     t0: entry.window.t0,
     fixedT: entry.t,
-    passUntilT: entry.window.t1,
   };
   if (_batch) {
     // A batch replays ONCE at its end, from its first fix to its last.
     _batch.first = _batch.first || _lastReplay;
-    _batch.last = _lastReplay;
   } else if (!_replaySuppressed) {
     _replayFix(_lastReplay);
   }
@@ -8551,10 +8646,9 @@ async function _commitGridAnchor(groupIx, t, kind) {
   _syncRealignUi();
   _auditionRerender(t0, t1);
   _scheduleRedraw();
-  _lastReplay = { t0, fixedT: t, passUntilT: entry.window.t1 };
+  _lastReplay = { t0, fixedT: t };
   if (_batch) {
     _batch.first = _batch.first || _lastReplay;
-    _batch.last = _lastReplay;
   } else if (!_replaySuppressed) {
     _replayFix(_lastReplay);
   }
@@ -8705,7 +8799,7 @@ async function _realignPending() {
     pushFixUndoEntry(entry);
     _syncCorrectionsHeader();
     _auditionRerender(t0, entry.renderT1);
-    _lastReplay = { t0, fixedT: t0, passUntilT: t1 };
+    _lastReplay = { t0, fixedT: t0 };
     if (!_replaySuppressed) _replayFix(_lastReplay);
   }
   _setChip("ready", "Correction engine ready");
@@ -9409,7 +9503,7 @@ async function _snapSelectionToOnsets() {
     }
     plan.push({ ix: m.ix, t: target });
   });
-  _batch = { entries: [], first: null, last: null, done: 0, total: plan.length };
+  _batch = { entries: [], first: null, done: 0, total: plan.length };
   try {
     for (const p of plan) {
       const b = _dragBounds(p.ix);
@@ -9440,7 +9534,7 @@ async function _snapSelectionToOnsets() {
         });
       }
       if (b.first) {
-        _lastReplay = { t0: b.first.t0, fixedT: b.first.fixedT, passUntilT: b.last.passUntilT };
+        _lastReplay = { t0: b.first.t0, fixedT: b.first.fixedT };
         if (!_replaySuppressed) _replayFix(_lastReplay);
       }
     }
@@ -9489,7 +9583,7 @@ async function _toggleAnchorSelection() {
   const free = ixs.filter((ix) => !_groupAnchored(f.groups[ix]));
   const op = free.length ? "approve" : "unanchor";
   const todo = free.length ? free : ixs;
-  _batch = { entries: [], first: null, last: null, done: 0, total: todo.length };
+  _batch = { entries: [], first: null, done: 0, total: todo.length };
   try {
     for (const ix of todo) {
       if (op === "approve") {
@@ -9548,9 +9642,10 @@ function _replayFix(r) {
   const f = _fix;
   if (!f || !r || !f.aud?.ready) return false;
   f.followFloor = null;
-  // A replay may start on an earlier page; in page-only mode this pass lets
-  // it cross back into the fixed span before the clamp re-arms.
-  f.pageOnlyPassUntilT = r.passUntilT;
+  // A replay belongs to its fix: it is held (_holdPlayback). Held, the
+  // follower never turns back to an earlier page the replay starts on, so
+  // the page-only pass replays once needed (until 0.149.0) is gone.
+  _holdPlayback();
   _audSeek(_replayStartT(r.t0, r.fixedT));
   _audPlay();
   return true;
@@ -10130,11 +10225,19 @@ function _onFixKeydown(e) {
     default:
       handled = false;
   }
+  // The edit keys hold the playback they happen in (_holdPlayback); the
+  // transport's (Space, bare arrows, paging, zoom) do not.
+  if (handled && (FIX_EDIT_KEYS.has(e.code) || (e.shiftKey && e.code.startsWith("Arrow")))) {
+    _holdPlayback();
+  }
   if (handled) {
     e.preventDefault();
     e.stopPropagation();
   }
 }
+
+/** Keys that edit or select markers (Shift+Arrow nudges count as well). */
+const FIX_EDIT_KEYS = new Set(["Enter", "Backspace", "Delete", "KeyR", "KeyA", "KeyS", "KeyG"]);
 
 // ---------------------------------------------------------------------------
 // Correction-engine bootstrap (decode ref audio + the worker's fix_begin)
@@ -10534,6 +10637,9 @@ export function fixTestState() {
     lastLoading: f.lastLoading ? { ...f.lastLoading } : null,
     soundingGroup: f.soundingGroupIx,
     pageOnly: _pageOnly,
+    playHeld: !!f.playHeld,
+    runOnSec: _runOnSec,
+    runOnBand: f.runOnBand ? { ...f.runOnBand } : null,
     laneSpec: _laneSpec,
     laneOnset: _laneOnset,
     snapOnsets: _snapOnsets,

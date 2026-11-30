@@ -1,5 +1,11 @@
 # Listen Here! CHANGELOG.md
 
+### 0.149.0 -- Correction: working at the page end
+
+* Working on a tick during playback (a press, a click on it or its note, a marquee, an edit key, a fix's replay) holds that playback: the page no longer turns, the selection stays where you put it, and playback stops at the page end. Auto-page stays on; the next play you start releases the hold.
+* Playback → Run-on (off, 1, 2, or 5 s; default 2 s, remembered): when the page does not turn, playback runs on this far past the page end for context, then stops back at it. The strip makes room for it, and a grey veil marks it whenever the page will not turn.
+* Testing: 43.85 and 43.86 new; 43.32 runs without the run-on; specs 42 and 43 pass (127, Chromium).
+
 ### 0.147.0 -- Score alignment: a lead-in for the first note
 
 * The score pass puts 3 s of silence before the synthesised score and lets the score's alignment start anywhere within it (a subsequence DTW with the score's entry free, the reference span consumed in full), so the first note no longer lands in the quiet head that the open-ends span keeps on purpose. Against ground truth: Fledermaus VPO-2022's first note −2.0 s → +78 ms; on 57 (n)ASAP piano performances the first note moves from a median 0.86 s early (45 of 57 early) to 0.00 s, and the first five onsets' error from 135 to 73 ms; the rest of each piece is unchanged.

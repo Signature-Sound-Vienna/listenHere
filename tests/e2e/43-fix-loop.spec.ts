@@ -1508,6 +1508,47 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     await page.locator('.fix-balance input[type="range"]').fill('0');
   });
 
+  test('43.88 Clicks: each click\'s level follows half the music\'s level change in dB around its tick (never below −12 dB of the track level, never past 0.9), and the click track carries exactly that level', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-ear-clicks');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.aud?.clickCount > 0);
+    const st = await fixState(page);
+    const ts: number[] = st.pageTicks
+      .map((p: any) => p.t)
+      .filter((t: number) => Number.isFinite(t))
+      .sort((a: number, b: number) => a - b);
+    // Isolated ticks: no other click within 0.1 s, so each stroke's peak is its own.
+    const isolated = ts.filter(
+      (t, k) => (k === 0 || t - ts[k - 1] > 0.1) && (k === ts.length - 1 || ts[k + 1] - t > 0.1),
+    );
+    expect(isolated.length).toBeGreaterThan(2);
+    const rows = await page.evaluate((times) => {
+      const c = (window as any)._listenTest.fixCtl;
+      return times.map((t: number) => {
+        const g = c.clickGainAt(t);
+        const local = c.channelRms(0, Math.max(0, t - 0.15), t + 0.15);
+        const peak = Math.max(...c.channelSlice(1, t, t + 0.08).map(Math.abs));
+        return { t, base: g.base, ref: g.ref, at: g.at, local, peak };
+      });
+    }, isolated);
+    for (const r of rows) {
+      const expected = Math.min(0.9, r.base * Math.max(0.25, Math.sqrt(r.local / r.ref)));
+      // The app's local level is frame-based; the probe's is sample-exact.
+      expect(Math.abs(r.at / expected - 1), `gain at ${r.t}`).toBeLessThan(0.08);
+      expect(Math.abs(r.peak / r.at - 1), `click track at ${r.t}`).toBeLessThan(0.03);
+    }
+    // Louder music around a tick, louder click: the order of the two agrees.
+    const byLocal = [...rows].sort((a, b) => a.local - b.local);
+    const lo = byLocal[0];
+    const hi = byLocal[byLocal.length - 1];
+    if (hi.local > lo.local * 1.2) expect(hi.at).toBeGreaterThan(lo.at);
+  });
+
   test('43.82 with a score the onset menu moves only the lanes and the snap targets: the onset lane is recomputed at the new hop, the spectrogram kept, and the tick set stays the score\'s', async ({
     page,
   }) => {

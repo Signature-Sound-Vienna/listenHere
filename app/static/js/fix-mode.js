@@ -6966,6 +6966,20 @@ const CLICK_TAIL_LEVEL = 0.35;
 /** The click's peak relative to the recording's typical (median non-silent
  *  frame RMS) level, clamped below full scale. */
 const CLICK_LEVEL = 4;
+/**
+ * Each click's level follows the music around it (student usability feedback,
+ * ruled 2026-11-30): in a loud passage a fixed-level click is washed out. The
+ * click tracks HALF the music's level change in dB — CLICK_FOLLOW, the
+ * exponent on the local-to-typical RMS ratio — so it rises with a tutti
+ * without matching it, and falls less than the music in a quiet passage, never
+ * below CLICK_FOLLOW_FLOOR of the typical level (−12 dB). The local level is
+ * the RMS over CLICK_LOCAL_SEC centred on the tick, from the recording's own
+ * frames; the typical level is the median non-silent frame RMS, as before.
+ */
+const CLICK_FOLLOW = 0.5;
+const CLICK_FOLLOW_FLOOR = 0.25;
+const CLICK_LOCAL_SEC = 0.3;
+const CLICK_ENV_HOP = 512; // ~23 ms frames for the local level
 let _clickWave = null;
 function _clickShape() {
   if (_clickWave) return _clickWave;
@@ -7030,6 +7044,39 @@ function _clickTimes(f) {
 
 /** Write the click track over [t0, t1) into channel 1 — the AudioBuffer and
  *  the stretch worklet's own copy — from the sorted tick times. */
+/** The recording's mean-square per CLICK_ENV_HOP frame, built once. */
+function _clickEnvelope(a) {
+  if (a.clickEnv) return a.clickEnv;
+  const ch = a.buffer.getChannelData(0);
+  const n = Math.ceil(ch.length / CLICK_ENV_HOP);
+  const env = new Float32Array(n);
+  for (let f = 0; f < n; f++) {
+    const lo = f * CLICK_ENV_HOP;
+    const hi = Math.min(ch.length, lo + CLICK_ENV_HOP);
+    let s = 0;
+    for (let k = lo; k < hi; k++) s += ch[k] * ch[k];
+    env[f] = s / Math.max(1, hi - lo);
+  }
+  a.clickEnv = env;
+  return env;
+}
+
+/** A click's gain at time t: the track's gain × the local level's follow
+ *  factor, clamped below full scale. */
+function _clickGainAt(a, t) {
+  const env = _clickEnvelope(a);
+  const ref = a.clickLevelRef;
+  if (!(ref > 0)) return a.clickGain;
+  const per = CLICK_ENV_HOP / FIX_SR;
+  const f0 = Math.max(0, Math.floor((t - CLICK_LOCAL_SEC / 2) / per));
+  const f1 = Math.min(env.length - 1, Math.floor((t + CLICK_LOCAL_SEC / 2) / per));
+  let s = 0;
+  for (let f = f0; f <= f1; f++) s += env[f];
+  const local = Math.sqrt(s / Math.max(1, f1 - f0 + 1));
+  const factor = Math.max(CLICK_FOLLOW_FLOOR, (local / ref) ** CLICK_FOLLOW);
+  return Math.min(0.9, a.clickGain * factor);
+}
+
 function _writeClickWindow(a, t0, t1, times) {
   const shape = _clickShape();
   const iLo = Math.max(0, Math.floor(t0 * FIX_SR));
@@ -7046,9 +7093,10 @@ function _writeClickWindow(a, t0, t1, times) {
   }
   for (; k < times.length && times[k] < t1; k++) {
     const s0 = Math.round(times[k] * FIX_SR) - iLo;
+    const gain = _clickGainAt(a, times[k]);
     for (let j = 0; j < shape.length; j++) {
       const idx = s0 + j;
-      if (idx >= 0 && idx < out.length) out[idx] += shape[j] * a.clickGain;
+      if (idx >= 0 && idx < out.length) out[idx] += shape[j] * gain;
     }
   }
   a.buffer.copyToChannel(out, 1, iLo);
@@ -7122,6 +7170,7 @@ function _applyEarMode(f, a) {
     if (!a.clickGain) {
       const rec = _medianFrameRms(a.buffer.getChannelData(0));
       a.clickGain = Math.min(0.9, rec > 1e-5 ? CLICK_LEVEL * rec : 0.3);
+      a.clickLevelRef = rec;
     }
     a.clickTimes = null;
     _syncClicks();
@@ -11039,6 +11088,11 @@ export const fixTestControl = {
   },
   /** The click (cowbell) at unit peak, at the audition's rate. */
   clickShape: () => Array.from(_clickShape()),
+  /** The click track's base gain and one click's gain at t (level follow). */
+  clickGainAt: (t) => {
+    const a = _fix?.aud;
+    return a?.clickGain ? { base: a.clickGain, at: _clickGainAt(a, t), ref: a.clickLevelRef } : null;
+  },
   /** RMS of one channel over [t0, t1] — proves an ear holds real signal. */
   channelRms(ch, t0, t1) {
     const a = _fix?.aud;

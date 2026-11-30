@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.155.0 -- Correction: clicks follow the music's level
+
+* In Clicks, each click's level follows half the music's level change in dB over the 0.3 s around its tick, never below −12 dB of the track level; the balance slider still sets the mix. On Fledermaus's 2,446 ticks the loudest 5 % had the click under the music (−0.7 dB at p5); now +5.6 dB.
+* Testing: 43.88 new; spec 43 passes (87, Chromium).
+
 ### 0.153.0 -- Correction: settings remembered across reloads
 
 * Correction mode remembers its settings across reloads: lanes and their sizes, spectrogram and onset detector, snap, score zoom, balance and Synth / Clicks, reach, bend, and the auto switches. Playback speed is not remembered. A stored value that fails its check keeps the default.

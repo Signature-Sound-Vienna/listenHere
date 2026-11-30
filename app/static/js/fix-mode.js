@@ -415,6 +415,12 @@ let _replaySuppressed = !_prefBool("fix-auto-replay", true);
  *  above. The lane switches also size the strip (see _stripClassName). */
 let _laneSpec = true;
 let _laneOnset = true;
+/** The recording's waveform lane (sticky). Off COLLAPSES it to zero height
+ *  rather than hiding it: its WaveSurfer is the strip's zoom + scroll, the one
+ *  time→x mapping every lane and tick reads, so it must keep its width. The
+ *  strip keeps its height, and the other lanes take the room (student
+ *  usability feedback, 2026-11-30). */
+let _laneWave = true;
 /** The score-less reference pane's lanes (sticky; all three on by default,
  *  user 2026-11-04). All three off hides the pane: the strip takes the height. */
 let _refLaneOn = { wave: true, spec: true, onset: true };
@@ -2352,7 +2358,16 @@ function _buildDom(contentEl, waveformsEl) {
   );
 
   // The v2 lanes (sticky): each adds a lane beneath the waveform at the same
-  // time→x mapping, and the strip grows to hold it.
+  // time→x mapping, and the strip grows to hold it. The waveform's switch
+  // gives its room to the others instead (see _laneWave).
+  const [waveRow] = _navCheckbox(
+    "fix-lane-wave",
+    "Waveform",
+    "Show the recording's waveform — off, the strip keeps its height and the " +
+      "other lanes take the room",
+    _laneWave,
+    (on) => _setLane("wave", on),
+  );
   const [specRow] = _navCheckbox(
     "fix-lane-spec",
     "Spectrogram",
@@ -2878,6 +2893,7 @@ function _buildDom(contentEl, waveformsEl) {
       )[0];
     fsLanes.body.append(
       subhead("Recording"),
+      waveRow,
       specRow,
       onsetRow,
       subhead("Reference"),
@@ -2887,7 +2903,7 @@ function _buildDom(contentEl, waveformsEl) {
       specCfg, // one configuration for both panes' spectrograms
     );
   } else {
-    fsLanes.body.append(specRow, specCfg, onsetRow);
+    fsLanes.body.append(waveRow, specRow, specCfg, onsetRow);
   }
   // Undo, redo, revert, and Save data are NOT listen-mode controls that
   // happen to sit in the nav — a correction session needs every one of them
@@ -3153,6 +3169,7 @@ function _buildDom(contentEl, waveformsEl) {
   lanes.className = "fix-lanes";
   const stripWs = document.createElement("div");
   stripWs.className = "fix-strip-ws";
+  stripWs.classList.toggle("fix-lane-collapsed", !_laneWave);
   const laneSpec = document.createElement("canvas");
   laneSpec.className = "fix-lane-spec";
   laneSpec.hidden = !_laneSpec;
@@ -4177,9 +4194,11 @@ function _stripClassName() {
  */
 function _setLane(which, on) {
   if (which === "spec") _laneSpec = on;
+  else if (which === "wave") _laneWave = on;
   else _laneOnset = on;
   const f = _fix;
   if (!f) return;
+  f.els.stripWs.classList.toggle("fix-lane-collapsed", !_laneWave);
   _applyStripSizing(f.els.strip);
   f.els.laneSpec.hidden = !_laneSpec;
   f.els.laneOnset.hidden = !_laneOnset;
@@ -4487,7 +4506,9 @@ function _stackLanes(els, stack = "strip") {
 }
 
 function _visibleLanes(f, stack = "strip") {
-  return _stackLanes(f.els, stack).filter(([el]) => !el.hidden);
+  return _stackLanes(f.els, stack).filter(
+    ([el]) => !el.hidden && !el.classList.contains("fix-lane-collapsed"),
+  );
 }
 
 /** The spectrogram's busy state: a pending RECOMPUTE (a configuration change)
@@ -10640,6 +10661,7 @@ export function fixTestState() {
     playHeld: !!f.playHeld,
     runOnSec: _runOnSec,
     runOnBand: f.runOnBand ? { ...f.runOnBand } : null,
+    laneWave: _laneWave,
     laneSpec: _laneSpec,
     laneOnset: _laneOnset,
     snapOnsets: _snapOnsets,

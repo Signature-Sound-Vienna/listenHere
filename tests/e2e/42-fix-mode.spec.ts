@@ -1403,6 +1403,68 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     expect((await geo()).wave).toBe((await geo()).lanes);
   });
 
+  test('42.43 the waveform switch collapses its lane without moving anything: the strip and score keep their heights, the other lanes take the room, the ticks keep their x, and the choice is sticky', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    const geo = () =>
+      page.evaluate(() => {
+        const q = (s: string) => document.querySelector(s) as HTMLElement;
+        const f = (window as any)._listenTest.fix;
+        return {
+          score: q('.fix-score').clientHeight,
+          strip: q('.fix-strip').clientHeight,
+          lanes: q('.fix-lanes').clientHeight,
+          wave: q('.fix-strip-ws').clientHeight,
+          spec: q('.fix-lane-spec').clientHeight,
+          onset: q('.fix-lane-onset').clientHeight,
+          selTickX: f.selTickX,
+          laneWave: f.laneWave,
+        };
+      });
+    await expect(page.locator('#fix-lane-wave')).toBeChecked();
+    const on = await geo();
+    expect(on.laneWave).toBe(true);
+    expect(on.wave).toBeGreaterThan(16);
+    await page.click('#fix-lane-wave');
+    await page.waitForFunction(
+      () => (document.querySelector('.fix-strip-ws') as HTMLElement).clientHeight === 0,
+    );
+    const off = await geo();
+    expect(off.laneWave).toBe(false);
+    expect(off.strip).toBe(on.strip);
+    expect(off.score).toBe(on.score);
+    expect(off.spec).toBeGreaterThan(on.spec);
+    expect(off.onset).toBeGreaterThan(on.onset);
+    expect(off.spec + off.onset).toBeGreaterThanOrEqual(off.lanes - 3);
+    // The WaveSurfer is still the strip's mapping: the ticks did not move.
+    expect(Math.abs(off.selTickX - on.selTickX)).toBeLessThan(0.5);
+    // Sticky across sessions, and the resident fit still serves re-entry.
+    await page.waitForFunction(
+      () => (window as any)._listenTest.fix.chipState === 'ready',
+      undefined,
+      { timeout: 30_000 },
+    );
+    await page.click('#fix-exit');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.active);
+    await enterFix(page, REF_ROW);
+    const st = await fixState(page);
+    expect(st.lastEntry.usedPrewarm).toBe(true);
+    expect(st.laneWave).toBe(false);
+    await expect(page.locator('#fix-lane-wave')).not.toBeChecked();
+    expect((await geo()).wave).toBe(0);
+    // Back on: the lanes return to their shares.
+    await page.click('#fix-lane-wave');
+    await page.waitForFunction(
+      () => (document.querySelector('.fix-strip-ws') as HTMLElement).clientHeight > 16,
+    );
+    const back = await geo();
+    expect(Math.abs(back.wave - on.wave)).toBeLessThanOrEqual(1);
+    expect(back.strip).toBe(on.strip);
+  });
+
   test('42.25 the lanes paint from the engine: spectrogram pixels, the onset curve, and its detected peaks as marks', async ({
     page,
   }) => {

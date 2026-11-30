@@ -3732,6 +3732,11 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
       if (p < n) {
         await page.keyboard.press('ArrowDown');
         await page.waitForFunction((pp) => (window as any)._listenTest.fix.page === pp, p + 1);
+        // The page number changes at once; the ghosts are drawn on the next
+        // frame. Read them after it (a flake: 1 in 4 runs read zero ghosts).
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        );
       }
     }
     for (let p = 0; p < n; p++) {

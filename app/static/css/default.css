@@ -7947,6 +7947,13 @@ body.fix-mode-open #transport .fix-only {
   flex: 10 1 0;
   min-height: 0;
 }
+/* The waveform switched off: collapsed, not hidden — its WaveSurfer is the
+   strip's zoom + scroll and must keep its width (fix-mode.js, _laneWave).
+   !important beats the lane weights' inline flex-grow. */
+.fix-strip-ws.fix-lane-collapsed {
+  flex: 0 0 0 !important;
+  overflow: hidden;
+}
 .fix-lane-spec,
 .fix-lane-onset {
   display: block;

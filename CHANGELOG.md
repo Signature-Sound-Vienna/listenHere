@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.151.0 -- Correction: a waveform switch
+
+* Lanes → Waveform turns the recording's waveform lane off and on (remembered). Off, the strip keeps its height and the spectrogram and onset lanes take the room; the score and the ticks do not move.
+* Testing: 42.43 new; 43.59 waits a frame before counting ghost ticks (it read zero in 1 of 4 runs); specs 42 and 43 pass (128, Chromium).
+
 ### 0.149.0 -- Correction: working at the page end
 
 * Working on a tick during playback (a press, a click on it or its note, a marquee, an edit key, a fix's replay) holds that playback: the page no longer turns, the selection stays where you put it, and playback stops at the page end. Auto-page stays on; the next play you start releases the hold.

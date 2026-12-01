@@ -167,10 +167,13 @@ export function createStrip(parent, opts) {
     }, 5000);
   });
 
-  const ribbon = opts.sections?.length
-    ? buildRibbon(ws.getWrapper(), opts.sections, opts.duration, opts.onNow)
-    : null;
+  const ribbonFor = (sections) =>
+    sections?.length ? buildRibbon(ws.getWrapper(), sections, opts.duration, opts.onNow) : null;
+  let ribbon = ribbonFor(opts.sections);
   let isActive = false;
+  // The last cursor time, so a relabelled ribbon can name what is playing at
+  // once rather than on the next frame (none comes while paused).
+  let lastTime = null;
 
   // "Now playing" bars (?activeStrip=bars; alpha-tester feedback 2026-09-10): a
   // three-bar equaliser glyph after the caption, shown on the active strip only
@@ -204,6 +207,7 @@ export function createStrip(parent, opts) {
       } catch (_) {
         /* a src-less media element declining a seek costs us nothing */
       }
+      lastTime = time;
       // The ribbon names the theme playing now — on the audible strip only.
       if (isActive) ribbon?.setNow(time);
     },
@@ -225,6 +229,20 @@ export function createStrip(parent, opts) {
      */
     setSelected(on) {
       el.classList.toggle("is-selected", !!on);
+    },
+    /**
+     * Say the caption and the ribbon's names again — a language change (the
+     * language picker, 0.138.0). The ribbon is rebuilt from the new names; its
+     * geometry is the same, so nothing moves.
+     */
+    relabel({ label, sections }) {
+      const text = caption.firstChild?.nodeType === Node.TEXT_NODE ? caption.firstChild : null;
+      if (text) text.nodeValue = label;
+      else caption.insertBefore(document.createTextNode(label), caption.firstChild);
+      if (!ribbon) return;
+      ribbon.destroy();
+      ribbon = ribbonFor(sections);
+      if (isActive && lastTime != null) ribbon?.setNow(lastTime);
     },
     destroy() {
       try {
@@ -265,7 +283,7 @@ export function createStrip(parent, opts) {
  * @param {number} duration
  * @param {(now: {form: string|null, theme: string|null}) => void} [onNow]
  *   told whenever the audible strip crosses into another form or theme
- * @returns {{setNow: (t: number) => void, clearNow: () => void}}
+ * @returns {{setNow: (t: number) => void, clearNow: () => void, destroy: () => void}}
  */
 function buildRibbon(wrapper, sections, duration, onNow) {
   const at = (s) => (100 * Math.max(0, Math.min(duration, s))) / duration;
@@ -355,6 +373,10 @@ function buildRibbon(wrapper, sections, duration, onNow) {
       currentForm = null;
       stale = true;
     },
+    destroy: () => {
+      layer.remove();
+      names.remove();
+    },
   };
 }
 
@@ -405,7 +427,7 @@ function sectionsFor(sections, grid, palette, textFor) {
  *   label's language map in this viewport's language
  * @param {(now: {form: string|null, theme: string|null}) => void} [onNow]  told
  *   the form and theme playing now, by the audible strip, on change
- * @returns {{strips: Map<string, Strip>, ready: Promise<void>}} the map is keyed by
+ * @returns {{strips: Map<string, Strip>, ready: Promise<void>, relabel: () => void}} the map is keyed by
  *   recording, so the cursor loop and the region sync can both address a strip by
  *   the name the payload uses. `ready` settles once every renderer knows its own
  *   duration — nothing that measures a strip may run before it (see createStrip).
@@ -444,7 +466,18 @@ export function mountStrips(
     );
   }
   const ready = Promise.all([...strips.values()].map((s) => s.ready)).then(() => {});
-  return { strips, ready };
+  // Every caption and section name again, through the same labelFor and
+  // textFor — which read the viewport's language when called (0.138.0).
+  const relabel = () => {
+    for (const [file, strip] of strips) {
+      strip.relabel({
+        label: labelFor(file),
+        sections:
+          sectionColors && sectionsFor(data.sections, data.grids[file], sectionColors, textFor),
+      });
+    }
+  };
+  return { strips, ready, relabel };
 }
 
 /**

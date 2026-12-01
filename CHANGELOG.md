@@ -1,5 +1,14 @@
 # Listen Here! CHANGELOG.md
 
+### 0.138.0 -- The exhibit's language picker
+* `?langPicker=globe` puts a 44 px globe at the far end of each half's toolbar; it opens a list of languages by their own names, each tagged with its own `lang`, and never flags. Off (`?langPicker=off`) is the default, with the language fixed by staff as before; the study panel's Layout tab has a Language picker row.
+* The list offers the registry's published languages, plus its drafts under `?i18nDrafts=1`, and the globe stays hidden with fewer than two. German is a draft today, so the picker appears only with drafts shown.
+* A choice re-languages that half only, without rebuilding it: fixed labels, the annotation text (what is shown stays shown), the strip captions and ribbon names, and the explorers, rebuilt at the year or conductor they showed. The strips, the clock, the marker, and the other half are untouched. A tour in progress on that half ends.
+* With `?bandOrientation=mirrored`, each band copy speaks the language of the half it faces; otherwise the single copy follows the near half. A text that falls back to English is tagged `lang="en"`.
+* The attract sweep closes any open list and returns each half to its configured `?languages`.
+* Fix: a year or conductor asked for while the zone's explorer was still being built at boot was dropped; the card now opens on it.
+* Testing: new spec 64 (64.1–64.6), at the portrait kiosk size (at 1280×720 the middle band covers both toolbars). Full suite on Chromium and Firefox: 1400 passed, 4 skipped, 12 failed, all among the 13 known (Chromium 52.8; Firefox 29.1, 43.32, 45.7, 45.11, 49.1, 49.3–49.7, and 50.3).
+
 ### 0.134.0 -- The exhibit's year timeline
 * In `?explorers=zone`, By year is a horizontal timeline, one decade per page (1939 on the 1940s page); the overlay keeps its grid.
 * Each column shows the year, its ♪ and story marks, and, for a one-year conductor, portrait and surname; a run of two or more years is one band with one label.

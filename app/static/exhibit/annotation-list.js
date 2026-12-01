@@ -81,7 +81,7 @@ import { createPeel } from "./peel.js";
  */
 export function createAnnotationList({
   viewport,
-  language,
+  language: initialLanguage,
   onChipTap,
   split = false,
   showTitle = false,
@@ -94,6 +94,8 @@ export function createAnnotationList({
   const el = document.createElement("div");
   el.className = "ann-panel";
   el.dataset.viewport = String(viewport);
+  // Changeable (setLanguage, the language picker 0.138.0); every render reads it.
+  let language = initialLanguage;
 
   const chips = document.createElement("div");
   chips.className = "ann-chips";
@@ -119,7 +121,6 @@ export function createAnnotationList({
   jump.type = "button";
   jump.className = "ann-jump";
   jump.hidden = true;
-  jump.textContent = t("panel.jumpToAnnotation", language);
   // lastShownId always names the text on show — the same field the scroll
   // reset reads.
   jump.addEventListener("click", () => {
@@ -144,10 +145,15 @@ export function createAnnotationList({
     "<path d='M10 10 L14 14' stroke='currentColor' stroke-width='1.6' " +
     "stroke-linecap='round'/>";
   const markLabel = document.createElement("span");
-  markLabel.textContent = t("panel.markAnnotation", language);
   mark.append(markIcon, markLabel);
-  mark.title = t("panel.markAnnotationLong", language);
-  mark.setAttribute("aria-label", t("panel.markAnnotationLong", language));
+  // The two buttons' words, painted again by setLanguage.
+  const paintButtons = () => {
+    jump.textContent = t("panel.jumpToAnnotation", language);
+    markLabel.textContent = t("panel.markAnnotation", language);
+    mark.title = t("panel.markAnnotationLong", language);
+    mark.setAttribute("aria-label", t("panel.markAnnotationLong", language));
+  };
+  paintButtons();
   mark.addEventListener("click", () => {
     if (lastShownId) onMarkTap?.(lastShownId);
   });
@@ -477,7 +483,21 @@ export function createAnnotationList({
     dropPeel();
   }
 
-  return { el, chipsEl: chips, bodyEl: body, update, resetReveals };
+  /**
+   * Speak another language from the next render on (the language picker,
+   * 0.138.0). The caller re-renders; the chips are rebuilt then, and a peel card
+   * lying over a note is dropped so it is laid again in the new words — what
+   * the reader has already peeled stays peeled.
+   */
+  function setLanguage(next) {
+    language = next;
+    paintButtons();
+    chips.textContent = "";
+    chipById.clear();
+    dropPeel();
+  }
+
+  return { el, chipsEl: chips, bodyEl: body, update, resetReveals, setLanguage };
 }
 
 /** A non-empty authored text value — plain string or language map. */

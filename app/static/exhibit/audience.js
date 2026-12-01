@@ -21,7 +21,7 @@
 // expected to change (see strings.js on `audience.expert` staying keyed on the
 // payload's id while it displays as "Scholars").
 
-import { t } from "./strings.js";
+import { i18nText } from "./strings.js";
 
 /** Per-viewport audience, with subscribe. Small on purpose; see the header. */
 export class AudienceStore {
@@ -90,7 +90,8 @@ export function buildAudienceSwitch({ viewport, store, language }) {
     b.type = "button";
     b.className = "audience-btn";
     b.dataset.audience = id;
-    b.textContent = t("audience." + id, language);
+    // Remembered, so a language change repaints it (strings.js repaintI18n).
+    i18nText(b, "audience." + id, language);
     // Finger-sized hit targets are a week-2 item for the iPad, but the switch is
     // the first thing a visitor touches, so it gets them now (see exhibit.css).
     b.addEventListener("click", () => store.set(viewport, id));

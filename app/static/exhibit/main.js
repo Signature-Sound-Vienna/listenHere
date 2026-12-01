@@ -21,7 +21,10 @@
 import {
   readConfig, rotationFor, bandOrientationFor, bandTapFor, viewsEnabled, DEFAULTS,
 } from "./config.js";
-import { hasString, langAttrs, resolveText, setDebug, t } from "./strings.js";
+import {
+  hasString, i18nAttr, i18nText, langAttrs, languageInfo, offeredLanguages, repaintI18n,
+  resolveText, setDebug, t,
+} from "./strings.js";
 import { installI18n } from "./i18n.js";
 import {
   getClosestAlignmentIx,
@@ -629,7 +632,7 @@ function helpButton(vp, fragment, className) {
   b.className = className;
   b.dataset.fragment = fragment;
   b.textContent = "?";
-  b.setAttribute("aria-label", t("tour.help", vp.language));
+  i18nAttr(b, "aria-label", "tour.help", vp.language);
   b.addEventListener("click", () => vp.tour?.start(fragment));
   return b;
 }
@@ -692,7 +695,7 @@ function buildLookSwitch(vp) {
     b.type = "button";
     b.className = "look-btn";
     b.dataset.look = look;
-    b.setAttribute("aria-label", t("look." + look, vp.language));
+    i18nAttr(b, "aria-label", "look." + look, vp.language);
     b.innerHTML = LOOK_GLYPHS[look];
     b.addEventListener("click", () => vp.setLook(look, { remember: true }));
     bar.appendChild(b);
@@ -724,6 +727,97 @@ function buildLookSwitch(vp) {
   if (kept && buttons.has(kept)) vp.el.dataset.look = kept;
   paint();
   return bar;
+}
+
+/** A globe: the one sign for "language" that belongs to no language (never a flag). */
+const GLOBE_SVG =
+  '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" ' +
+  'stroke="currentColor" stroke-width="1.6" stroke-linecap="round">' +
+  '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>' +
+  '<path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9z"/></svg>';
+
+let _warnedPicker = false;
+/** Whether the halves get a language picker (?langPicker=globe, and two languages to offer). */
+function langPickerOn() {
+  if (config.langPicker === "off") return false;
+  if (config.langPicker !== "globe") {
+    if (!_warnedPicker) console.warn(`exhibit: unknown langPicker "${config.langPicker}" — using "off"`);
+    _warnedPicker = true;
+    return false;
+  }
+  return offeredLanguages().length >= 2;
+}
+
+/**
+ * THE LANGUAGE PICKER (?langPicker=globe, 0.138.0; i18n design §4, P2). A globe
+ * at the toolbar's far end opens a short list of the offered languages, each
+ * by its own name and tagged with its own `lang`, so a visitor finds theirs
+ * whatever the half is speaking now. A choice says THIS half again in that
+ * language (relanguage); the other reader's half is untouched. A tap anywhere
+ * else closes the list, and so does the attract sweep.
+ */
+function buildLanguagePicker(vp) {
+  const wrap = document.createElement("div");
+  wrap.className = "lang-picker";
+  const globe = document.createElement("button");
+  globe.type = "button";
+  globe.className = "lang-globe";
+  globe.innerHTML = GLOBE_SVG;
+  globe.setAttribute("aria-haspopup", "menu");
+  globe.setAttribute("aria-expanded", "false");
+  i18nAttr(globe, "aria-label", "language.choose", vp.language);
+  const menu = document.createElement("div");
+  menu.className = "lang-menu";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  const options = new Map();
+  for (const code of offeredLanguages()) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "lang-option";
+    b.dataset.lang = code;
+    b.setAttribute("role", "menuitemradio");
+    b.textContent = languageInfo(code)?.endonym || code;
+    stampLanguage(b, code);
+    b.addEventListener("click", () => {
+      close();
+      relanguage(vp, code);
+    });
+    menu.appendChild(b);
+    options.set(code, b);
+  }
+  wrap.append(globe, menu);
+
+  const paint = () => {
+    for (const [code, b] of options) {
+      const on = code === vp.language;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  };
+  // A tap outside closes the list. Capture, so it is seen before whatever the
+  // tap lands on acts; the tap itself still goes through.
+  const outside = (e) => {
+    if (!wrap.contains(e.target)) close();
+  };
+  function open() {
+    paint();
+    menu.hidden = false;
+    globe.setAttribute("aria-expanded", "true");
+    wrap.classList.add("is-open");
+    document.addEventListener("pointerdown", outside, true);
+  }
+  function close() {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    globe.setAttribute("aria-expanded", "false");
+    wrap.classList.remove("is-open");
+    document.removeEventListener("pointerdown", outside, true);
+  }
+  globe.addEventListener("click", () => (menu.hidden ? open() : close()));
+  paint();
+  vp.langPicker = { el: wrap, paint, close };
+  return wrap;
 }
 
 /**
@@ -771,7 +865,7 @@ function buildViewSwitch(vp) {
     b.type = "button";
     b.className = "view-btn";
     b.dataset.view = name;
-    b.textContent = t("view." + name, vp.language);
+    i18nText(b, "view." + name, vp.language);
     b.addEventListener("click", () => setView(vp, name));
     bar.appendChild(b);
   }
@@ -865,10 +959,10 @@ function buildView(name, m, vp, concerts, dyk, opening) {
   const back = document.createElement("button");
   back.type = "button";
   back.className = "view-back";
-  back.textContent = t("view.back", vp.language);
+  i18nText(back, "view.back", vp.language);
   // The longer sentence for a screen reader, which cannot see what it returns
   // to. It CONTAINS the visible word, so the two do not disagree.
-  back.setAttribute("aria-label", t("view.close", vp.language));
+  i18nAttr(back, "aria-label", "view.close", vp.language);
   back.addEventListener("click", () => setView(vp, "listen"));
   handle.el.appendChild(back);
   // The exploring "?" beside Back (roadmap 27); reserveBack keeps the toolbar's
@@ -976,14 +1070,14 @@ function buildZoneShell(index, language, onTab, onClose) {
   const tabs = document.createElement("div");
   tabs.className = "vp-zone-tabs";
   tabs.setAttribute("role", "tablist");
-  tabs.setAttribute("aria-label", t("zone.tabs", language));
+  i18nAttr(tabs, "aria-label", "zone.tabs", language);
   // The row's keyword (user, 2026-11-25): "Explore:" names what the tabs open,
   // which matters most when the zone is folded away and they are the only sign
   // of it. Decoration for a screen reader, which has the row's label.
   const lead = document.createElement("span");
   lead.className = "zone-lead";
   lead.setAttribute("aria-hidden", "true");
-  lead.textContent = t("zone.lead", language);
+  i18nText(lead, "zone.lead", language);
   tabs.appendChild(lead);
   for (const name of ZONE_TABS) {
     const b = document.createElement("button");
@@ -992,7 +1086,7 @@ function buildZoneShell(index, language, onTab, onClose) {
     b.dataset.view = name;
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", "false");
-    b.textContent = t("zone." + name, language);
+    i18nText(b, "zone." + name, language);
     b.addEventListener("click", () => onTab(name));
     tabs.appendChild(b);
   }
@@ -1001,7 +1095,7 @@ function buildZoneShell(index, language, onTab, onClose) {
   close.type = "button";
   close.className = "zone-close";
   close.textContent = "×";
-  close.setAttribute("aria-label", t("zone.close", language));
+  i18nAttr(close, "aria-label", "zone.close", language);
   close.addEventListener("click", onClose);
   tabs.appendChild(close);
   const body = document.createElement("div");
@@ -1079,6 +1173,11 @@ async function setZoneView(vp, name, opening = {}) {
       const turn = () => rotationFor(config, vp.index) + (Number(config.stageRotation) || 0);
       attachDragScroll(handle.cardEl, turn);
       handle.timeline?.attach(turn);
+    } else if (withCard) {
+      // Built meanwhile by an earlier call (boot's tab flip, say), which had no
+      // fact to open on: this call's fact still counts.
+      const at = openingFor(name, opening);
+      if (at != null) handle.select(at);
     }
     handle.chooserEl.hidden = vp.explorerTab !== name;
   } else if (withCard) {
@@ -1099,7 +1198,7 @@ function showCard(vp, name) {
   for (const [n, h] of Object.entries(vp.views)) if (h.cardEl) h.cardEl.hidden = n !== name;
   // A new card starts at its head, not wherever the last one was scrolled to.
   handle.cardEl.scrollTop = 0;
-  vp.sideCloseEl?.setAttribute("aria-label", t("card.close", vp.language));
+  if (vp.sideCloseEl) i18nAttr(vp.sideCloseEl, "aria-label", "card.close", vp.language);
   syncSlot(vp);
   // The band's cue stands down on the fact whose card is SHOWING (ruled
   // 2026-11-19), not on the tab: the tab is always one of the two.
@@ -1119,7 +1218,7 @@ function closeCard(vp, { sync = true } = {}) {
   vp.card = null;
   delete vp.el.dataset.card;
   for (const h of Object.values(vp.views)) if (h.cardEl) h.cardEl.hidden = true;
-  vp.sideCloseEl?.setAttribute("aria-label", t("panel.close", vp.language));
+  if (vp.sideCloseEl) i18nAttr(vp.sideCloseEl, "aria-label", "panel.close", vp.language);
   if (sync) syncSlot(vp);
   bandHandle?.setCurrentView(vp.index, "listen");
   return true;
@@ -1201,6 +1300,10 @@ window._exhibitTest = {
   setView: (i, name, opening) => setView(viewports[i], name, opening),
   yearsView: (i) => viewports[i]?.views.years?.state() ?? null,
   conductorsView: (i) => viewports[i]?.views.conductors?.state() ?? null,
+  // The language picker (0.138.0): a half's language, and the semantic switch
+  // a picker tap makes (resolves once the explorers are rebuilt).
+  language: (i) => viewports[i]?.language ?? null,
+  setLanguage: (i, code) => (viewports[i] ? relanguage(viewports[i], code) : Promise.resolve()),
   // ?explorers=zone: the tab showing, the card in the slot (or null), and the
   // slot's two wishes — the open state is their union (syncSlot).
   zone: (i) => {
@@ -1246,6 +1349,105 @@ function stampLanguage(el, code) {
   const { lang, dir } = langAttrs(code);
   el.lang = lang;
   el.dir = dir;
+}
+
+// ---------------------------------------------------------------------------
+// CHANGING A HALF'S LANGUAGE (the language picker, 0.138.0; i18n step M8).
+// Everything in a half used to read its language once, when it was built. This
+// says the half again in another language WITHOUT rebuilding it: the strips,
+// the clock, the marker, the reader's place in the annotations and in an
+// explorer all stay where they are. What carries words is said again:
+//   * fixed labels painted with i18nText/i18nAttr — repaintI18n, in one pass;
+//   * the annotation list (setLanguage, then a render: the shown text stays);
+//   * the strips' captions and the ribbon's names (relabel);
+//   * module labels given as strings (the strap, the glass, zoom) — below;
+//   * the explorers, REBUILT at the year or conductor they show;
+//   * the middle band's copy that faces this reader (mirrored), or the one
+//     copy when this is the near half;
+//   * a tour in progress ends — its words were laid out in the old language.
+// Text shown in passing (status, turn notices) reads vp.language when shown.
+// ---------------------------------------------------------------------------
+
+/** The language a half starts in, and that the attract sweep returns it to. */
+const configuredLanguage = (i) => config.languages[i] ?? config.languages[0];
+
+/**
+ * Say half `vp` in language `code`. Resolves once its explorers are rebuilt
+ * (they wait on their lazily loaded modules and data). A no-op for the
+ * language it already speaks.
+ */
+async function relanguage(vp, code) {
+  if (!code || code === vp.language) return;
+  const token = (vp.langToken = (vp.langToken || 0) + 1);
+  vp.language = code;
+  vp.el.dataset.language = code;
+  stampLanguage(vp.el, code);
+  if (vp.tour?.active()) vp.tour.skip();
+  repaintI18n(vp.el, code);
+  relabelModules(vp, code);
+  vp.relabelStrips?.();
+  if (vp.annList && data.audience) {
+    vp.annList.setLanguage(code);
+    renderAnnotations(vp, data.audience);
+  }
+  if (bandHandle && (bandOrientationFor(config) === "mirrored" || vp.index === 0)) {
+    bandHandle.setLanguage(vp.index, code);
+  }
+  vp.langPicker?.paint();
+  await rebuildViews(vp, token);
+}
+
+/** The labels modules were handed as strings at build time. */
+function relabelModules(vp, code) {
+  const label = (el, key) => el?.setAttribute("aria-label", t(key, code));
+  label(vp.el.querySelector(".strap-nav-up"), "strap.prev");
+  label(vp.el.querySelector(".strap-nav-down"), "strap.next");
+  label(vp.el.querySelector(".marker-glass"), "marker.glass");
+  for (const g of vp.el.querySelectorAll(".marker-ghost")) label(g, "marker.ghost");
+  label(vp.el.querySelector('.zoom-btn[data-zoom="zoom-out"]'), "zoom.out");
+  label(vp.el.querySelector('.zoom-btn[data-zoom="zoom-in"]'), "zoom.in");
+  // The strap's medallions are named by the strip caption, which may carry a
+  // language map (the Scholz displayShort).
+  if (data.exhibit) {
+    for (const b of vp.el.querySelectorAll(".strap-btn[data-file]")) {
+      b.setAttribute("aria-label", stripLabel(data.exhibit, b.dataset.file, code));
+    }
+  }
+}
+
+/**
+ * Rebuild this half's explorers in its new language, each at the year or
+ * conductor it shows, into the places the old ones held (and as visible or
+ * hidden as they were). A newer change overtakes an older one (`token`).
+ */
+async function rebuildViews(vp, token) {
+  const names = Object.keys(vp.views || {}).filter((n) => vp.views[n]);
+  if (!names.length || !viewModules) return;
+  const [concerts, dyk] = await Promise.all([concertsData, dykData]);
+  for (const name of names) {
+    const m = await viewModules[name];
+    if (token !== vp.langToken) return;
+    const old = vp.views[name];
+    const state = old.state?.() ?? {};
+    const at = name === "years" ? { year: state.year ?? undefined } : { conductor: state.conductor ?? undefined };
+    const handle = buildView(name, m, vp, concerts, dyk, at);
+    if (old.chooserEl) {
+      // The zone: chooser and card apart, in the zone body and the side slot.
+      handle.chooserEl.hidden = old.chooserEl.hidden;
+      handle.cardEl.hidden = old.cardEl.hidden;
+      old.chooserEl.replaceWith(handle.chooserEl);
+      old.cardEl.replaceWith(handle.cardEl);
+      const turn = () => rotationFor(config, vp.index) + (Number(config.stageRotation) || 0);
+      attachDragScroll(handle.cardEl, turn);
+      handle.timeline?.attach(turn);
+    } else if (old.el?.isConnected) {
+      old.el.replaceWith(handle.el);
+    }
+    old.destroy?.();
+    vp.views[name] = handle;
+    if (handle.el?.isConnected) positionView(vp);
+    handle.refit?.();
+  }
 }
 
 async function boot() {
@@ -1463,6 +1665,9 @@ async function boot() {
   });
   for (const slot of bands) slot.replaceWith(band.el);
   bandHandle = band;
+  // Mirrored, each reader's copy speaks their half's language (0.138.0); the
+  // band was built in the near half's.
+  if (bandOrientation === "mirrored" && viewports[1]) band.setLanguage(1, viewports[1].language);
   // A half may already be in a view (?views=…) before the band exists.
   // Under the zone, what stands the cue down is the card showing, not the view.
   for (const vp of viewports) band.setCurrentView(vp.index, ZONE ? vp.card || "listen" : vp.view);
@@ -1702,6 +1907,7 @@ async function boot() {
       textFor: (value) => resolveText(value, { language: vp.language }),
       onNow: (now) => paintNowSection(vp, now),
     });
+    vp.relabelStrips = mounted.relabel;
     // Where the music is, named above the strips (the user, 2026-11-17): the
     // form and theme the audible strip reports, in the slack between the
     // toolbar and the strips. Hung off .strips (positioned already, the box
@@ -1778,9 +1984,11 @@ async function boot() {
         // composed with the debug stage rotation (both right angles).
         rotationOf: () =>
           rotationFor(config, vp.index) + (Number(config.stageRotation) || 0),
+        // Getters: a ghost first drawn after a language change is named in
+        // the half's language then (relabelModules repaints the rest).
         labels: {
-          glass: t("marker.glass", vp.language),
-          ghost: t("marker.ghost", vp.language),
+          get glass() { return t("marker.glass", vp.language); },
+          get ghost() { return t("marker.ghost", vp.language); },
         },
         onPlace: (file, time) => placeMarker(vp, file, time),
         onAdopt: (source) => adoptMarker(vp, source),
@@ -1824,6 +2032,8 @@ async function boot() {
     // Not under the zone, whose tabs are the switch and never cover the half.
     if (config.viewSwitch && !ZONE) toolbar.prepend(buildViewSwitch(vp));
     vp.el.insertBefore(toolbar, vp.stripsEl);
+    // The language picker (?langPicker=globe), at the far end before the "?".
+    if (langPickerOn()) toolbar.append(buildLanguagePicker(vp));
     // The tour (roadmap 27), and its listening "?" at the toolbar's far end.
     mountTour(vp, store, transport);
     if (tourButtons()) toolbar.append(helpButton(vp, "listening", "vp-help"));
@@ -1953,7 +2163,7 @@ async function boot() {
       const arc = document.createElement("span");
       arc.className = "pin-ring";
       const lab = document.createElement("span");
-      lab.textContent = t("panel.keepReading", vp.language);
+      i18nText(lab, "panel.keepReading", vp.language);
       keep.append(arc, lab);
       keep.addEventListener("click", () => vp.ringRearm?.());
       vp.annList.bodyEl.appendChild(keep);
@@ -1970,7 +2180,7 @@ async function boot() {
       close.type = "button";
       close.className = "side-close";
       close.textContent = "×";
-      close.setAttribute("aria-label", t("panel.close", vp.language));
+      i18nAttr(close, "aria-label", "panel.close", vp.language);
       vp.sideCloseEl = close;
       close.addEventListener("click", () => {
         // Over a card, the × closes the CARD: the slot then shows whatever the
@@ -2581,6 +2791,10 @@ async function boot() {
         // …and the strips in the look the exhibit starts in (?ribbon), the
         // remembered one forgotten.
         vp.setLook?.(config.ribbon === "first" ? "ribbon" : "wave");
+        // …and the language the half is configured in (the picker, 0.138.0):
+        // its explorers are rebuilt in it, at the choices resetZone sets next.
+        vp.langPicker?.close();
+        relanguage(vp, configuredLanguage(vp.index));
         // …and the explorer zone on its first tab, each chooser at rest.
         if (ZONE) resetZone(vp);
         renderAnnotations(vp, store);
@@ -2747,16 +2961,16 @@ function paintTurn(vp, state, event, turns) {
     if (samePendingShape(vp, pending, "prompt")) return;
     vp.turnEl.textContent = "";
     const label = document.createElement("span");
-    label.textContent = t("turn.prompt", vp.language);
+    i18nText(label, "turn.prompt", vp.language);
     const grant = document.createElement("button");
     grant.type = "button";
     grant.className = "turn-grant";
-    grant.textContent = t("turn.grant", vp.language);
+    i18nText(grant, "turn.grant", vp.language);
     grant.addEventListener("click", () => turns.grant());
     const deny = document.createElement("button");
     deny.type = "button";
     deny.className = "turn-deny";
-    deny.textContent = t("turn.deny", vp.language);
+    i18nText(deny, "turn.deny", vp.language);
     deny.addEventListener("click", () => turns.deny());
     vp.turnEl.append(label, grant, deny);
     vp.turnEl.dataset.role = "prompt";
@@ -2767,7 +2981,7 @@ function paintTurn(vp, state, event, turns) {
     if (samePendingShape(vp, pending, "waiting")) return;
     vp.turnEl.textContent = "";
     const words = document.createElement("span");
-    words.textContent = t("turn.waiting", vp.language);
+    i18nText(words, "turn.waiting", vp.language);
     vp.turnEl.append(words);
     vp.turnEl.dataset.role = "waiting";
     vp.turnEl.hidden = false;

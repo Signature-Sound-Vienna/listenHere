@@ -91,6 +91,9 @@ const CATALOGUE = {
   "look.wave": { en: "Show waveforms" },
   "look.ribbon": { en: "Show sections" },
   "look.ghost": { en: "Show sections over faint waveforms" },
+  // The language picker (?langPicker=globe): aria-label only, a globe on screen;
+  // the languages in its list are their own names (registry endonyms).
+  "language.choose": { en: "Choose a language" },
   "transport.play": { en: "Play" },
   "transport.pause": { en: "Pause" },
   // aria-label only: the side panel's close control shows an × glyph
@@ -470,6 +473,54 @@ export function translate(key, lang = FALLBACK_LANGUAGE) {
   return hit;
 }
 
+/**
+ * The languages a visitor may be offered (the language picker, 0.138.0): the
+ * published ones, and with drafts shown (`?i18nDrafts=1`, staff) the drafts too,
+ * in the registry's order. A language staff configure with ?languages= is shown
+ * whatever its status; this is only what the picker lists.
+ */
+export function offeredLanguages() {
+  return Object.entries(_languages)
+    .filter(([, info]) => info?.status === "published" || (_drafts && info?.status === "draft"))
+    .map(([code]) => code);
+}
+
+// --- labels that follow a language change (the language picker, 0.138.0) ---
+//
+// A fixed label painted with i18nText/i18nAttr remembers its key on the element,
+// so repaintI18n can say it again in another language without the code that built
+// it. Only for an element whose whole text is the one string; a label with
+// placeholders, or text mixed with other children, is rebuilt by its owner.
+
+const I18N_ATTRS = ["aria-label", "title"];
+
+/** Paint `key` as `el`'s text in `lang`, and remember it for repaintI18n. */
+export function i18nText(el, key, lang) {
+  const hit = translate(key, lang);
+  el.textContent = hit.text;
+  el.dataset.i18n = key;
+  // Announced in the language the words are actually in, when that differs.
+  if (hit.language !== lang) el.lang = hit.language;
+  else el.removeAttribute("lang");
+}
+
+/** Paint `key` into `el`'s attribute (aria-label or title) in `lang`, remembered. */
+export function i18nAttr(el, attr, key, lang) {
+  if (!I18N_ATTRS.includes(attr)) throw new Error(`i18nAttr: unsupported attribute "${attr}"`);
+  el.setAttribute(attr, t(key, lang));
+  el.setAttribute(`data-i18n-${attr}`, key);
+}
+
+/** Say every remembered label under `root` again, in `lang`. */
+export function repaintI18n(root, lang) {
+  for (const el of root.querySelectorAll("[data-i18n]")) i18nText(el, el.dataset.i18n, lang);
+  for (const attr of I18N_ATTRS) {
+    for (const el of root.querySelectorAll(`[data-i18n-${attr}]`)) {
+      el.setAttribute(attr, t(el.getAttribute(`data-i18n-${attr}`), lang));
+    }
+  }
+}
+
 /** Whether the catalogue has `key` at all — for optional variants (the tour's `.kids` twins). */
 export function hasString(key) {
   return Object.prototype.hasOwnProperty.call(CATALOGUE, key);
@@ -529,20 +580,33 @@ export function portraitAbout(language, credit = null) {
  * @returns {string} "" when there is genuinely nothing to show
  */
 export function resolveText(value, { language = FALLBACK_LANGUAGE } = {}) {
-  if (value == null) return "";
-  if (typeof value === "string") return value;
-  if (typeof value !== "object") return String(value);
+  return resolveTextIn(value, { language }).text;
+}
+
+/**
+ * resolveText, plus the language the text is actually in — for an element's
+ * `lang` where a half's language may not have the text yet (the band's piece
+ * title in a German half before M5). A plain string is authored English.
+ *
+ * @returns {{text: string, language: string}}
+ */
+export function resolveTextIn(value, { language = FALLBACK_LANGUAGE } = {}) {
+  if (value == null) return { text: "", language };
+  if (typeof value === "string") return { text: value, language: FALLBACK_LANGUAGE };
+  if (typeof value !== "object") return { text: String(value), language: FALLBACK_LANGUAGE };
   const hit = _pick(value, language);
   if (hit) {
     if (hit.language !== language) _warnOnce(`authored text has no "${language}" version`);
-    return hit.text;
+    return hit;
   }
   // Any language beats nothing on a wall in a museum — but never a draft a
   // visitor is not meant to see.
   const first = Object.entries(value).find(
     ([tag, v]) => typeof v === "string" && v && (_drafts || !tag.endsWith(DRAFT_SUFFIX)),
   );
-  return first ? first[1] : "";
+  return first
+    ? { text: first[1], language: first[0].replace(DRAFT_SUFFIX, "") }
+    : { text: "", language };
 }
 
 /** Every key in the catalogue. */

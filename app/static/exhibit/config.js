@@ -186,6 +186,13 @@ const DEFAULTS = {
   // reviewed ones (i18n design §3.4; scope (b), user 2026-11-30). Off, a draft
   // is invisible and the text falls back to English, as for visitors.
   i18nDrafts: false,
+  // The visitor's language picker (0.138.0; i18n design §4, P2): "globe" puts a
+  // globe in each half's toolbar listing the languages by their own names
+  // (never flags). It changes that half only, and the attract sweep returns
+  // every half to `languages`. Lists the published languages, and the drafts
+  // too under i18nDrafts; with fewer than two to offer it stays hidden. "off"
+  // (the default) is today's exhibit, the language fixed by staff (P0).
+  langPicker: "off",
   // Feedback item 4 (2026-08-24): offer an "All" position on the audience
   // switch that UNIONS every audience's annotations, each chip marked with the
   // audience it targets (annotation-list.js). Opt-in, current three-way switch

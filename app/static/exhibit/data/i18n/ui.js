@@ -89,6 +89,9 @@ export default {
   "dyk.imagePending": {
    "de~draft": "Bild folgt"
   },
+  "language.choose": {
+   "de~draft": "Sprache wählen"
+  },
   "listen.nowPlaying": {
    "de~draft": "Jetzt zu hören"
   },

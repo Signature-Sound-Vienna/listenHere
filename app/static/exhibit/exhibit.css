@@ -983,6 +983,63 @@ html, body {
 .look-btn.is-on { background: var(--ex-accent); color: var(--ex-on-accent); }
 .look-btn:focus-visible { outline: 2px solid var(--ex-accent-border); outline-offset: -2px; }
 
+/* The language picker (?langPicker=globe, 0.138.0): a 44 px globe at the
+ * toolbar's far end — before the tour's "?", which then gives up its own
+ * margin — and under it a short list of languages by their own names. The
+ * list hangs below the toolbar, over the strips, and is the half's own: it
+ * turns with the half. */
+.lang-picker { position: relative; flex: 0 0 auto; margin-left: auto; }
+.lang-picker + .vp-help { margin-left: 0; }
+.lang-globe {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 22px;
+  border: 1px solid var(--ex-border-strong);
+  background: var(--ex-panel);
+  color: var(--ex-text-body);
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.lang-picker.is-open .lang-globe { background: var(--ex-accent); color: var(--ex-on-accent); }
+.lang-globe:focus-visible { outline: 2px solid var(--ex-accent-border); outline-offset: 2px; }
+.lang-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--ex-border-strong);
+  border-radius: 14px;
+  background: var(--ex-panel);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.lang-menu[hidden] { display: none; }
+.lang-option {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ex-text-body);
+  font: 500 19px/1.2 var(--ex-font);
+  text-align: start;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.lang-option + .lang-option { margin-top: 2px; }
+.lang-option.is-on { background: var(--ex-accent); color: var(--ex-on-accent); }
+.lang-option:focus-visible { outline: 2px solid var(--ex-accent-border); outline-offset: -2px; }
+
 .audience-switch {
   display: flex;
   justify-content: center;

@@ -116,6 +116,12 @@ Abschnitte zeigen
 
 Abschnitte über blassen Wellenformen zeigen
 
+## ui:language.choose
+<!-- register=all status=draft src=f8416d79 -->
+> Choose a language
+
+Sprache wählen
+
 ## ui:transport.play
 <!-- register=all status=draft src=436e6101 -->
 > Play

@@ -49,7 +49,7 @@
 // than a special case.
 
 import { metadataFor, portraitUrl } from "./payload.js";
-import { resolveText, t } from "./strings.js";
+import { resolveText, resolveTextIn, t } from "./strings.js";
 
 /**
  * Build a band. Returns a handle so `update` can be called per selection without
@@ -100,7 +100,7 @@ export function createMiddleBand(
   // The tappable facts' cue (?bandTap, plan §11(f)). Absent when "off" so the
   // shipped band's DOM is byte-identical, not merely styled identically.
   if (tap !== "off") el.dataset.tap = tap;
-  const facts = tap === "off" ? null : { tappable, onFact, language };
+  const facts = tap === "off" ? null : { tappable, onFact };
 
   // Two copies for "mirrored", one for everything else. Same builder, same
   // update loop — the far reader's copy is a CSS rotation of an identical
@@ -267,7 +267,17 @@ export function createMiddleBand(
     else delete c.root.dataset.currentView;
   }
 
-  return { el, update, refresh, setTurn, setCurrentView, tick: play.tick };
+  /**
+   * One copy's language (the language picker, 0.138.0). Cluster `index` is the
+   * reader's copy, as for setCurrentView: in mirrored mode each reader's copy
+   * follows their half; a single copy follows whoever the caller says (the
+   * near half). The shared play control keeps the band's first language.
+   */
+  function setLanguage(index, next) {
+    clusters[index]?.setLanguage(next);
+  }
+
+  return { el, update, refresh, setTurn, setCurrentView, setLanguage, tick: play.tick };
 }
 
 /**
@@ -327,7 +337,7 @@ function _formatTime(seconds) {
  * or two of these identically.
  *
  * @param {number} index  which reader's copy this is (mirrored: 0 near, 1 far)
- * @param {{tappable: Function|null, onFact: Function|null, language: string}|null} facts
+ * @param {{tappable: Function|null, onFact: Function|null}|null} facts
  *   null when the band's facts are not tappable (the shipped band)
  */
 function buildCluster(data, language, index = 0, facts = null) {
@@ -356,8 +366,18 @@ function buildCluster(data, language, index = 0, facts = null) {
   piece.className = "mb-piece";
   const pieceTitle = document.createElement("div");
   pieceTitle.className = "mb-piece-title";
-  const title = resolveText(data.piece.title, { language });
-  pieceTitle.textContent = data.piece.opus ? `${title}, ${data.piece.opus}` : title;
+  // The copy's language, changeable (the language picker, 0.138.0): a reader who
+  // switches their half also switches the copy that faces them.
+  let lang = language;
+  const paintTitle = () => {
+    root.lang = lang;
+    const { text: title, language: said } = resolveTextIn(data.piece.title, { language: lang });
+    pieceTitle.textContent = data.piece.opus ? `${title}, ${data.piece.opus}` : title;
+    // Tagged with the language the title is actually in, which before M5 is
+    // English in a German copy. The copy's own language comes from its half.
+    pieceTitle.lang = said;
+  };
+  paintTitle();
   const pieceComposer = document.createElement("div");
   pieceComposer.className = "mb-piece-composer";
   pieceComposer.textContent = data.piece.composer || "";
@@ -440,7 +460,7 @@ function buildCluster(data, language, index = 0, facts = null) {
     conductor.textContent = meta.conductor || "";
     ensemble.textContent = meta.ensemble || "";
     note.textContent = meta.displayNote
-      ? resolveText(meta.displayNote, { language })
+      ? resolveText(meta.displayNote, { language: lang })
       : "";
     year.textContent = meta.year != null ? String(meta.year) : "";
 
@@ -450,9 +470,9 @@ function buildCluster(data, language, index = 0, facts = null) {
         Boolean(meta.conductor) && facts.tappable?.("conductor", meta, file) === true;
       setTappable(
         year, canYear,
-        t("band.openYear", facts.language).replace("{year}", String(meta.year)),
+        t("band.openYear", lang).replace("{year}", String(meta.year)),
       );
-      const whoLabel = t("band.openConductor", facts.language).replace("{name}", meta.conductor || "");
+      const whoLabel = t("band.openConductor", lang).replace("{name}", meta.conductor || "");
       setTappable(conductor, canConductor, whoLabel);
       setTappable(portrait, canConductor, whoLabel);
     }
@@ -477,7 +497,13 @@ function buildCluster(data, language, index = 0, facts = null) {
     }
   }
 
-  return { root, update, pieceEl: piece };
+  function setLanguage(next) {
+    lang = next;
+    paintTitle();
+    update(current.meta, current.file);
+  }
+
+  return { root, update, setLanguage, pieceEl: piece };
 }
 
 /* ---------------------------------------------------------------------------

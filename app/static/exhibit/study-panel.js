@@ -97,6 +97,12 @@ const TABS = [
         hint: "Staff only: show the UNREVIEWED translations as well (content/i18n/, status draft), so a German half reads as the drafts stand — for proofreading on the glass. Off, as for visitors, a draft is invisible and the text falls back to English. ?i18nDrafts=1.",
       },
       {
+        key: "langPicker",
+        label: "Language picker",
+        options: ["off", "globe"],
+        hint: "A globe at each half's toolbar end lists the languages by their own names (never flags); a choice changes that half only, and the attract loop returns each half to the language above. It lists published languages, and drafts too when Drafts shows them; with fewer than two it stays hidden — today German is a draft, so it needs Drafts on. ?langPicker=globe.",
+      },
+      {
         key: "splitOrientation",
         label: "Split",
         options: ["horizontal", "vertical"],

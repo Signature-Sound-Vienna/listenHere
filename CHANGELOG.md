@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.159.1 -- Firefox: no error page for a reload during loading
+
+* Firefox cancels the fetches still in flight when a navigation starts, and the alignment load's failure path answered that by sending the page to the landing page with "Could not fetch alignment data", cancelling the reload or navigation the user asked for. A load cut short because the page is being left no longer redirects; genuine failures still do.
+* Testing: 57.7 new (red on Firefox before the fix). Specs 29 and 49 now pass on Firefox (19), clearing 8 of the 13 known Firefox failures; specs 01, 29, 49, and 57 pass on both browsers.
+
 ### 0.159.0 -- Correction: distribute ticks by the score's rhythm
 
 * Distribute (D, or the Edits button): the ticks from the first to the last selected go to a constant tempo in score time, so each keeps its rhythmic proportion. The ends stay (a free end is anchored), and an anchor inside stays and splits the span; a gap inside is refused. Score ↔ reference correction only; one undo step.

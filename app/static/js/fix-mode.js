@@ -86,6 +86,7 @@ import {
   serialize as serializeCorrections,
   deserialize as deserializeCorrections,
 } from "./engine/correction-model.js";
+import { constantTempoTimes } from "./engine/distribute.js";
 import { parseMidi, tickToSec } from "./engine/mei-synth.js";
 import {
   planRebase,
@@ -1348,6 +1349,7 @@ export async function enterFixMode(entryFile) {
     resizing: null, // an in-progress strip or lane resize drag
     lastBatch: null, // test surface: the last "move to nearest onset" run
     lastEnterBatch: null, // test surface: the last Enter on a multi-selection
+    lastDistribute: null, // test surface: the last Distribute (D)
     /** Fixes whose span AHEAD still waits for Re-align (auto re-align off):
      *  {i} (score↔ref) or {refT} (audio). Session-scoped: exit refills them. */
     pending: [],
@@ -3104,6 +3106,25 @@ function _buildDom(contentEl, waveformsEl) {
     gapBtn.title = "Unscored-audio gaps are laid in the score ↔ reference correction.";
   }
   gapRow.appendChild(gapBtn);
+  // Distribute (D): the selected span to constant tempo in score time.
+  const distBtn = document.createElement("button");
+  distBtn.type = "button";
+  distBtn.id = "fix-distribute-btn";
+  distBtn.textContent = "Distribute (D)";
+  distBtn.title =
+    "Distribute (D): space the ticks from the first to the last selected at a constant " +
+    "tempo in score time, so the rhythm is kept. The ends stay (a free end is anchored), " +
+    "and any anchor inside stays and splits the span. The moved ticks are anchored as " +
+    "distributed — protected, shown as unreviewed — until Enter or a drag.";
+  distBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  distBtn.addEventListener("click", () => {
+    _distribute().catch((err) => console.error("fix mode: distribute failed:", err));
+  });
+  if (f.mode === "audio" || f.scoreless) {
+    distBtn.disabled = true;
+    distBtn.title = "Distribute works in score ↔ reference correction: it spaces ticks by the score's rhythm.";
+  }
+  gapRow.appendChild(distBtn);
   // Re-alignment: at once or on demand, and how far
   // ahead. Nothing behind a fix moves either way (see _autoRealign).
   const [autoRow] = _navCheckbox(
@@ -6075,7 +6096,9 @@ function _redrawOverlays() {
     // Tick: the vertical line on the strip — the loop's drag handle.
     if (x >= -1 && x <= w + 1) {
       const active = selected || dragging;
-      const col = anchor ? anchorColor : tickColor;
+      // A distributed anchor keeps the free ticks' colour: placed and
+      // protected, but not reviewed (its glyph below is an open diamond).
+      const col = anchor && !anchor.distributed ? anchorColor : tickColor;
       if (active) {
         ctx.beginPath();
         ctx.lineWidth = 5;
@@ -6120,6 +6143,15 @@ function _redrawOverlays() {
           ctx.lineTo(x - dir * 1, wb - 9);
           ctx.lineTo(x - dir * 1, wb - 2);
           ctx.lineTo(x + dir * 4, wb - 2);
+          ctx.stroke();
+        } else if (anchor.distributed) {
+          // Distributed: an open diamond, in the free ticks' colour.
+          ctx.lineWidth = 1.6;
+          ctx.moveTo(x, wb - 10);
+          ctx.lineTo(x + 4, wb - 5.5);
+          ctx.lineTo(x, wb - 1);
+          ctx.lineTo(x - 4, wb - 5.5);
+          ctx.closePath();
           ctx.stroke();
         } else {
           ctx.rect(x - 3.5, wb - 9, 7, 7);
@@ -8424,6 +8456,9 @@ async function _commitAnchor(groupIx, t, kind) {
   let segs;
   try {
     setAnchor(_corrections, { i, q: entry.q, t, kind, ts: Date.now() }, ctx);
+    // A drag, a nudge, S, or Enter on a DISTRIBUTED tick makes it an ordinary
+    // anchor: the gesture is the review the distribution was waiting for.
+    delete findAnchor(_corrections, i).distributed;
     segs = [
       ...(left ? [left] : []),
       _autoRealign ? _aheadSpan(i, t) : _nextLocalSpan(groupIx, i, t),
@@ -9841,7 +9876,10 @@ async function _toggleAnchorSelection() {
     _announce("The selection holds only gap endpoints: G lays and removes gaps.");
     return;
   }
-  const free = ixs.filter((ix) => !_groupAnchored(f.groups[ix]));
+  // Distributed ticks are placed, not reviewed: Enter promotes them first.
+  const free = ixs.filter(
+    (ix) => !_groupAnchored(f.groups[ix]) || _groupDistributed(f.groups[ix]),
+  );
   const op = free.length ? "approve" : "unanchor";
   const todo = free.length ? free : ixs;
   _batch = { entries: [], first: null, done: 0, total: todo.length };
@@ -9879,6 +9917,245 @@ async function _toggleAnchorSelection() {
   );
   _syncRealignUi();
   _scheduleRedraw();
+}
+
+/** Whether a group's anchor is a DISTRIBUTED one (placed, not reviewed). */
+function _groupDistributed(g) {
+  const f = _fix;
+  if (!f || f.mode === "audio") return false;
+  return g.eventIxs.some((e) => !!findAnchor(_corrections, e)?.distributed);
+}
+
+/**
+ * Distribute (D, and the Edits button): the ticks from the first to the last
+ * of the selection go to CONSTANT TEMPO IN SCORE TIME between fixed points
+ * (engine/distribute.js) — Werner Goebl's round-1 item 3 and the student
+ * tester's request, ruled 2026-11-30. Fixed: the two ends (a free end is
+ * pinned as an approve anchor) and every ordinary anchor inside, which splits
+ * the span ("anchors are not for automated moving"). The free ticks become
+ * DISTRIBUTED anchors — kind "drag" with `distributed: true`, so a file opens
+ * in versions without the flag — which no refill moves and which look
+ * unreviewed until a gesture on them promotes them. A distributed tick
+ * inside a new span is free again. Score ↔ reference sessions only; a span
+ * with an unscored gap in it is refused.
+ *
+ * Applied at once as ONE undo step: a batch of fix-anchor entries, one per
+ * tick that changes, each owning the local linear fill (by quarter — the
+ * same constant tempo) of the span to its left, or to its right where the
+ * left neighbour is the fixed one. No worker call: nothing outside the span
+ * moves, since its ends do not.
+ */
+async function _distribute() {
+  const f = _fix;
+  if (!f) return;
+  if (f.mode === "audio" || f.scoreless) {
+    _announce("Distribute works in score ↔ reference correction: it spaces ticks by the score's rhythm.");
+    return;
+  }
+  if (f.realignBusy || _batch) {
+    _announce("Still realigning the last fix — one moment.");
+    return;
+  }
+  const refOn = scoreAlignment?.ref_onset;
+  const refOff = scoreAlignment?.ref_offset;
+  if (!Array.isArray(refOn) || !Array.isArray(refOff)) {
+    _announce("This alignment has no ref_offset table; corrections need one.");
+    return;
+  }
+  const sel = [...f.multiSel].filter((ix) => f.groups[ix]).sort((a, b) => a - b);
+  if (sel.length < 2) {
+    _announce(
+      "Select the span to distribute first — a marquee, Shift+click, or A — from its first tick to its last.",
+    );
+    return;
+  }
+  const lo = sel[0];
+  const hi = sel[sel.length - 1];
+  if (hi - lo < 2) {
+    _announce("Distribute needs at least one tick between the two ends.");
+    return;
+  }
+  const iLoEv = _anchorEventOf(f.groups[lo]);
+  const iHiEv = _anchorEventOf(f.groups[hi]);
+  if (_corrections.gaps.some((gp) => gp.i >= iLoEv && gp.i < iHiEv)) {
+    _announce("An unscored gap lies inside the span: distribute on either side of it.");
+    return;
+  }
+  const ticks = [];
+  for (let ix = lo; ix <= hi; ix++) {
+    const g = f.groups[ix];
+    const i = _anchorEventOf(g);
+    const reviewed = g.eventIxs.some((e) => {
+      const a = findAnchor(_corrections, e);
+      return a && !a.distributed;
+    });
+    ticks.push({
+      ix,
+      i,
+      q: f.qOn[i],
+      t: _groupStripTime(g),
+      end: ix === lo || ix === hi,
+      fixed: ix === lo || ix === hi || reviewed,
+      prev: findAnchor(_corrections, i),
+    });
+  }
+  let times;
+  try {
+    times = constantTempoTimes(ticks.map((k) => ({ q: k.q, t: k.t, fixed: k.fixed })));
+  } catch (err) {
+    _announce(`Cannot distribute here: ${err.message.replace(/^distribute: /, "")}.`);
+    return;
+  }
+  const dur = _refDuration();
+  const ctx = { nEvents: f.nEvents, refDuration: dur };
+  if (!_pristine) _pristine = { on: refOn.slice(), off: refOff.slice() };
+
+  // One entry per tick that changes: the free ones (distributed), and a free
+  // END (pinned, approve). Captured before anything is written.
+  const entryOf = new Map();
+  ticks.forEach((tk, k) => {
+    const pin = tk.end && !tk.prev;
+    if (tk.fixed && !pin) return;
+    entryOf.set(k, {
+      type: "fix-anchor",
+      i: tk.i,
+      q: tk.q,
+      t: times[k],
+      kind: pin ? "approve" : "drag",
+      distributed: !pin,
+      barHint: _barOfQuarter(tk.q),
+      prevAnchor: tk.prev ? { ...tk.prev } : null,
+      dissolvedGaps: [],
+      selfBefore: { on: refOn[tk.i], off: refOff[tk.i] },
+      selfAfter: null,
+      segments: [],
+      anchorOffsets: [],
+      window: { t0: times[k], t1: times[k] },
+    });
+  });
+
+  // The model: the span's old distributed anchors come off (they are being
+  // replaced, and their old times would bound the new ones), then the ends,
+  // then the free ticks in order.
+  for (const [k] of entryOf) {
+    const tk = ticks[k];
+    if (tk.prev && tk.prev.distributed) {
+      const at = _corrections.anchors.findIndex((a) => a.i === tk.i);
+      if (at !== -1) _corrections.anchors.splice(at, 1);
+    }
+  }
+  const order = [...entryOf.keys()].sort((a, b) => {
+    const ea = ticks[a].end ? 0 : 1;
+    const eb = ticks[b].end ? 0 : 1;
+    return ea - eb || a - b;
+  });
+  try {
+    for (const k of order) {
+      const e = entryOf.get(k);
+      setAnchor(_corrections, { i: e.i, q: e.q, t: e.t, kind: e.kind, ts: Date.now() }, ctx);
+      const a = findAnchor(_corrections, e.i);
+      if (e.distributed) a.distributed = true;
+      else delete a.distributed;
+    }
+  } catch (err) {
+    // Put the model back as it was: what was laid comes off, what was removed returns.
+    for (const k of order) {
+      const at = _corrections.anchors.findIndex((a) => a.i === ticks[k].i);
+      if (at !== -1) _corrections.anchors.splice(at, 1);
+    }
+    for (const k of order) {
+      const p = ticks[k].prev;
+      if (p) _corrections.anchors.push({ ...p });
+    }
+    _corrections.anchors.sort((a, b) => a.i - b.i);
+    _announce(`Cannot distribute here: ${err.message}`);
+    return;
+  }
+
+  // The tables: each moved tick's onset, then a linear fill (by quarter) of
+  // every span between consecutive ticks that touches a moved one.
+  ticks.forEach((tk, k) => {
+    if (!tk.fixed) applyAnchorValue(refOn, tk.i, times[k]);
+  });
+  let filled = 0;
+  for (let k = 1; k < ticks.length; k++) {
+    const A = ticks[k - 1];
+    const B = ticks[k];
+    const owner = entryOf.get(k) && !B.fixed ? entryOf.get(k) : entryOf.get(k - 1);
+    if (A.fixed && B.fixed) continue; // both ends stay: nothing inside moves
+    const seg = { iA: A.i, tA: times[k - 1], iB: B.i, tB: times[k], interiorCount: B.i - A.i - 1 };
+    const res = _linearFill(seg);
+    const before = applySegment(refOn, refOff, seg, res.ref_onset, res.ref_offset);
+    owner.segments.push({
+      iA: seg.iA,
+      iB: seg.iB,
+      interiorCount: seg.interiorCount,
+      beforeOn: before.beforeOn,
+      beforeOff: before.beforeOff,
+      afterOn: res.ref_onset.slice(),
+      afterOff: res.ref_offset.slice(),
+    });
+    owner.window.t0 = Math.min(owner.window.t0, seg.tA);
+    owner.window.t1 = Math.max(owner.window.t1, seg.tB);
+    if (res.anchor_a_offset != null) {
+      if (seg.iA !== owner.i) {
+        owner.anchorOffsets.push({ i: seg.iA, before: refOff[seg.iA], after: res.anchor_a_offset });
+      }
+      refOff[seg.iA] = res.anchor_a_offset;
+    }
+    filled++;
+  }
+
+  // The degenerate-offset canary over the span, and each entry's after-values.
+  let degenerate = 0;
+  let renderT1 = times[times.length - 1];
+  for (let e = ticks[0].i; e <= ticks[ticks.length - 1].i; e++) {
+    if (!Number.isFinite(refOn[e])) continue;
+    if (Number.isFinite(refOff[e]) && refOff[e] <= refOn[e]) degenerate++;
+    renderT1 = Math.max(renderT1, refOn[e] + _soundingDur(refOn, refOff, e));
+  }
+  if (degenerate) {
+    console.warn(`fix mode: distribute left ${degenerate} event(s) with ref_offset <= ref_onset`);
+  }
+  const entries = [...entryOf.values()].sort((a, b) => a.i - b.i);
+  for (const e of entries) {
+    e.selfAfter = { on: refOn[e.i], off: refOff[e.i] };
+    e.renderT1 = Math.max(e.window.t1, renderT1);
+  }
+  if (entries.length === 1) pushFixUndoEntry(entries[0]);
+  else {
+    pushFixUndoEntry({
+      type: "fix-anchor-batch",
+      op: "distribute",
+      entries,
+      count: entries.length,
+      i: entries[0].i,
+      barHint: entries[0].barHint,
+    });
+  }
+  const moved = ticks.filter((tk) => !tk.fixed).length;
+  const splits = ticks.filter((tk) => tk.fixed && !tk.end).length;
+  f.lastDistribute = {
+    lo,
+    hi,
+    moved,
+    splits,
+    pinned: entries.filter((e) => e.kind === "approve").length,
+    filled,
+    degenerate,
+    times: times.slice(),
+  }; // test surface
+  _syncCorrectionsHeader();
+  _syncRealignUi();
+  _auditionRerender(times[0], renderT1);
+  _scheduleRedraw();
+  _announce(
+    `Distributed ${moved} tick${moved === 1 ? "" : "s"} at a constant tempo` +
+      (splits ? `, split by ${splits} anchor${splits === 1 ? "" : "s"} inside` : "") +
+      ": they are anchored as distributed until you review them (Enter or a drag).",
+  );
+  _lastReplay = { t0: times[0], fixedT: times[1] };
+  if (!_replaySuppressed) _replayFix(_lastReplay);
 }
 
 /** One entry of a fix-anchor-batch through history. */
@@ -10174,6 +10451,7 @@ function _redoEntryData(entry) {
     _corrections.gaps = _corrections.gaps.filter((x) => x.i !== gp.i);
   }
   const a = { i: entry.i, q: entry.q, t: entry.t, kind: entry.kind, ts: null };
+  if (entry.distributed) a.distributed = true;
   const ins = _corrections.anchors.findIndex((x) => x.i > a.i);
   if (ins === -1) _corrections.anchors.push(a);
   else _corrections.anchors.splice(ins, 0, a);
@@ -10390,9 +10668,11 @@ function _onFixKeydown(e) {
         break;
       }
       // Enter anchors the selected tick where it stands; Enter again unanchors.
+      // A distributed tick is promoted to an ordinary anchor where it stands.
       const g = f.groups[f.selGroupIx];
-      if (g && _groupAnchored(g) && !_gapAtGroup(g)) _unanchorGroup(f.selGroupIx);
-      else if (g) {
+      if (g && _groupAnchored(g) && !_gapAtGroup(g) && !_groupDistributed(g)) {
+        _unanchorGroup(f.selGroupIx);
+      } else if (g) {
         _commitAnchor(f.selGroupIx, _groupStripTime(g), "approve").catch((err) =>
           console.error("fix mode: approve failed:", err),
         );
@@ -10476,6 +10756,14 @@ function _onFixKeydown(e) {
       _commitPendingNudge();
       _toggleGap();
       break;
+    case "KeyD":
+      if (e.altKey || e.shiftKey) {
+        handled = false;
+        break;
+      }
+      _commitPendingNudge();
+      _distribute().catch((err) => console.error("fix mode: distribute failed:", err));
+      break;
     case "Escape":
       if (hadPendingNudge) _cancelPendingNudge();
       else if (f.multiSel.size) {
@@ -10498,7 +10786,7 @@ function _onFixKeydown(e) {
 }
 
 /** Keys that edit or select markers (Shift+Arrow nudges count as well). */
-const FIX_EDIT_KEYS = new Set(["Enter", "Backspace", "Delete", "KeyR", "KeyA", "KeyS", "KeyG"]);
+const FIX_EDIT_KEYS = new Set(["Enter", "Backspace", "Delete", "KeyR", "KeyA", "KeyS", "KeyG", "KeyD"]);
 
 // ---------------------------------------------------------------------------
 // Correction-engine bootstrap (decode ref audio + the worker's fix_begin)
@@ -11003,6 +11291,7 @@ export function fixTestState() {
     laneWeights: _laneWeights ? { ..._laneWeights } : null,
     lastBatch: f.lastBatch ? { ...f.lastBatch } : null,
     lastEnterBatch: f.lastEnterBatch ? { ...f.lastEnterBatch } : null,
+    lastDistribute: f.lastDistribute ? { ...f.lastDistribute } : null,
     timing: f.timing ? { ...f.timing } : null,
     lastDrag: f.lastDrag ? { ...f.lastDrag } : null,
     laneHeights: {

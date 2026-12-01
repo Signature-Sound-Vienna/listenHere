@@ -1,5 +1,11 @@
 # Listen Here! CHANGELOG.md
 
+### 0.159.0 -- Correction: distribute ticks by the score's rhythm
+
+* Distribute (D, or the Edits button): the ticks from the first to the last selected go to a constant tempo in score time, so each keeps its rhythmic proportion. The ends stay (a free end is anchored), and an anchor inside stays and splits the span; a gap inside is refused. Score ↔ reference correction only; one undo step.
+* Distributed ticks are anchored, so no refill moves them, but look unreviewed: the free ticks' colour with an open diamond. Enter, a drag, a nudge, or S makes one an ordinary anchor. Saved as kind "drag" with `distributed: true`, so older versions still open the file.
+* Testing: 41.25 (closed form), 43.89, and 43.90 new. The spec-43 marquee helper now presses in the wider outer gap, at the whole pixel farthest from every tick: Firefox's whole-pixel mouse events had put the press inside a tick's hit window (43.32 had failed on Firefox since 13 November). Specs 42 and 43 pass on both browsers (132 each). Full suite over 0.149.0–0.159.0, both browsers: 1,404 passed, 4 skipped, 12 failed — 11 of the 13 known failures, plus 43.90 on Firefox, fixed here.
+
 ### 0.157.0 -- Correction: slowed playback without the rumble
 
 * The audition's time-stretch runs in two bands split at 300 Hz: long grains with a wide search below, short grains above (after Driedger, Müller & Ewert, IEEE SPL 2014). At 50 % on Fledermaus the 60–120 Hz rumble goes from +8.6 to +1.2 dB, bass tones stay clean, and attacks come out 4.3 ms early instead of 8.4. Costs: 80 Hz attacks 19 ms early (8 before), faint fragments near hard edges, the worklet's copy of the audio doubles. 100 % is unchanged. Measurements and ruling: working-docs design-2026-11-30-two-band-stretch.md.

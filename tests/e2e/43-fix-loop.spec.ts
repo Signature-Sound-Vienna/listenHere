@@ -1955,10 +1955,25 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     const x1 = Math.min(xb + 10, (xb + gapAfter) / 2);
     const box = (await page.locator('.fix-ticks').boundingBox())!;
     const y = box.y + box.height / 2;
-    await page.mouse.move(box.x + x0, y);
+    // The PRESS must miss every tick's hit window (TICK_HIT_PX = 8: a tick
+    // under 9 px away takes it). Firefox delivers mouse events at whole pixels:
+    // a press midway between ticks 18.8 px apart, 9.4 px from each, arrived
+    // 8.6 px from one and grabbed it (43.32 on Firefox since 2026-11-13). So
+    // the marquee starts in the WIDER of the two outer gaps (it selects the
+    // same ticks dragged either way), at the whole pixel there farthest from
+    // every tick, and says so plainly when none clears the window.
+    const clearance = (cx: number) => Math.min(...xs.map((x) => Math.abs(cx - box.x - x)));
+    const leftWide = xa - gapBefore >= gapAfter - xb;
+    const mid = Math.round(box.x + (leftWide ? x0 : x1));
+    const press = [mid - 1, mid, mid + 1].sort((a, b) => clearance(b) - clearance(a))[0];
+    if (clearance(press) < 9.05) {
+      throw new Error(`marqueeSelect: no pixel beside ticks ${fromIx}–${toIx} clears the tick hit window`);
+    }
+    const release = box.x + (leftWide ? x1 : x0);
+    await page.mouse.move(press, y);
     await page.mouse.down();
-    await page.mouse.move(box.x + (x0 + x1) / 2, y, { steps: 3 });
-    await page.mouse.move(box.x + x1, y, { steps: 3 });
+    await page.mouse.move((press + release) / 2, y, { steps: 3 });
+    await page.mouse.move(release, y, { steps: 3 });
     await page.mouse.up();
   }
 
@@ -2069,6 +2084,137 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect(st.corrections.anchors[0].t).toBeCloseTo(targets[0], 6);
     expect(st.lastBatch).toMatchObject({ requested: 1, moved: 1 });
     await expect(page.locator('#undo-btn')).toHaveText('Undo: alignment anchor');
+  });
+
+  test('43.89 Distribute (D): the ticks between the selection\'s first and last go to a constant tempo in score time; free ends are pinned (approve), the moved ticks anchored as distributed (kind drag + flag, saved so); one undo step, exact; redo keeps the flag; Enter promotes one', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay'); // the replay's follower would move the selection
+    await page.selectOption('#fix-run-on', '0'); // room for the marquee on this short page
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    const checksum0 = await refChecksum(page);
+    await marqueeSelect(page, sel, sel + 4);
+    expect((await fixState(page)).multiSel).toEqual([sel, sel + 1, sel + 2, sel + 3, sel + 4]);
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastDistribute !== null);
+    st = await fixState(page);
+    expect(st.lastDistribute).toMatchObject({ lo: sel, hi: sel + 4, moved: 3, splits: 0, pinned: 2, degenerate: 0 });
+    const anchors = st.corrections.anchors;
+    expect(anchors.map((a: any) => [a.kind, !!a.distributed])).toEqual([
+      ['approve', false],
+      ['drag', true],
+      ['drag', true],
+      ['drag', true],
+      ['approve', false],
+    ]);
+    // Constant tempo: every tick on the straight line through the ends in (q, t).
+    const [A, B] = [anchors[0], anchors[4]];
+    for (const a of anchors) {
+      expect(a.t, `anchor ${a.i}`).toBeCloseTo(A.t + ((a.q - A.q) * (B.t - A.t)) / (B.q - A.q), 9);
+    }
+    // The tables agree, every note in the span keeps a positive length, and the
+    // saved record carries the flag on a kind older versions read.
+    const tbl = await page.evaluate(([i0, i1]) => {
+      const sc = (window as any)._listenTest.session.scoreAlignment;
+      const out = [];
+      for (let e = i0; e <= i1; e++) out.push({ on: sc.ref_onset[e], off: sc.ref_offset[e] });
+      return out;
+    }, [A.i, B.i]);
+    for (const a of anchors) expect(tbl[a.i - A.i].on).toBeCloseTo(a.t, 9);
+    for (const r of tbl) expect(r.off).toBeGreaterThan(r.on);
+    const saved = await page.evaluate(() => (window as any)._listenTest.alignmentJSON.header.corrections.anchors);
+    expect(saved.filter((a: any) => a.distributed).map((a: any) => a.kind)).toEqual(['drag', 'drag', 'drag']);
+    await expect(page.locator('#undo-btn')).toHaveText('Undo: distribute onsets (5)');
+    // One undo step restores the tables exactly and takes every anchor off.
+    await page.click('#undo-btn');
+    st = await fixState(page);
+    expect(st.corrections.anchors).toEqual([]);
+    expect(await refChecksum(page)).toEqual(checksum0);
+    // Redo: the same times, the flags back.
+    await page.click('#redo-btn');
+    st = await fixState(page);
+    expect(st.corrections.anchors.map((a: any) => [a.kind, !!a.distributed, a.t])).toEqual(
+      anchors.map((a: any) => [a.kind, !!a.distributed, a.t]),
+    );
+    // Enter on a distributed tick promotes it where it stands; Enter again unanchors.
+    await page.keyboard.press('Escape');
+    st = await fixState(page);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const tick = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + tick.x, box.y + box.height / 2);
+    expect((await fixState(page)).selGroup).toBe(sel + 2);
+    const iMid = anchors[2].i;
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    const promoted = st.corrections.anchors.find((a: any) => a.i === iMid);
+    expect(promoted).toMatchObject({ kind: 'approve', t: anchors[2].t });
+    expect(promoted.distributed).toBeUndefined();
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    expect(st.corrections.anchors.find((a: any) => a.i === iMid)).toBeUndefined();
+  });
+
+  test('43.90 Distribute: an ordinary anchor inside the span stays and splits it; a gap inside, a two-tick selection, and audio-to-audio correction are refused', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.selectOption('#fix-run-on', '0');
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    // Anchor the middle tick where it stands (Enter), then distribute around it.
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const y = box.y + box.height / 2;
+    const mid = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + mid.x, y);
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    const fixedA = st.corrections.anchors[0];
+    expect(fixedA.kind).toBe('approve');
+    await marqueeSelect(page, sel, sel + 4);
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastDistribute !== null);
+    st = await fixState(page);
+    expect(st.lastDistribute).toMatchObject({ moved: 2, splits: 1, pinned: 2 });
+    const an = st.corrections.anchors;
+    const kept = an.find((a: any) => a.i === fixedA.i);
+    expect(kept).toEqual(fixedA); // untouched, not flagged
+    // Each half at its own constant tempo.
+    const line = (a: any, b: any, q: number) => a.t + ((q - a.q) * (b.t - a.t)) / (b.q - a.q);
+    expect(an[1].t).toBeCloseTo(line(an[0], an[2], an[1].q), 9);
+    expect(an[3].t).toBeCloseTo(line(an[2], an[4], an[3].q), 9);
+    // Two ticks, nothing between: refused, nothing changes.
+    const before = JSON.stringify(st.corrections.anchors);
+    await page.keyboard.press('Escape');
+    await marqueeSelect(page, sel + 5, sel + 6);
+    await page.keyboard.press('d');
+    st = await fixState(page);
+    expect(st.lastAnnounce).toMatch(/at least one tick between/);
+    expect(JSON.stringify(st.corrections.anchors)).toBe(before);
+    // A gap inside: lay one from sel+6 to sel+7 (G), then select across it.
+    await page.keyboard.press('Escape');
+    const t6 = st.pageTicks.find((p: any) => p.ix === sel + 6);
+    await page.mouse.click(box.x + t6.x, y);
+    await page.keyboard.press('g');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.gapBands > 0 || (window as any)._listenTest.fix.corrections.gaps.length > 0);
+    await marqueeSelect(page, sel + 5, sel + 8);
+    await page.keyboard.press('d');
+    st = await fixState(page);
+    expect(st.lastAnnounce).toMatch(/unscored gap lies inside/);
+    // Audio-to-audio: the button is there but disabled.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.active);
+    await enterFixOn(page, TARGET_ROW);
+    await expect(page.locator('#fix-distribute-btn')).toBeDisabled();
   });
 
   test('43.33 the snap target can be the perceived attack instead of the detected onset — for the drag magnet and for S alike', async ({

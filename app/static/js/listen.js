@@ -4543,7 +4543,9 @@ document.addEventListener("DOMContentLoaded", () => {
       case "fix-anchor-batch":
         return entry.op === "unanchor"
           ? `remove alignment anchors (${entry.count})`
-          : `alignment anchors (${entry.count})`;
+          : entry.op === "distribute"
+            ? `distribute onsets (${entry.count})`
+            : `alignment anchors (${entry.count})`;
       case "fix-gap":
         return "unscored-audio gap";
       case "fix-ref-tick":

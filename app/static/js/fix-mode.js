@@ -405,6 +405,46 @@ let _runOnSec = (() => {
     return 2;
   }
 })();
+/**
+ * The score's view (student usability feedback, item 8, ruled 2026-12-01):
+ * "page" is one system per page, as ever; "scroll" is the CONTINUOUS score,
+ * the whole piece as one system (Verovio breaks "none") that scrolls with a
+ * strip at a FIXED time scale, the playhead held at the middle. An additional
+ * view; the page view stays the default. Score-less sessions have no score to
+ * lay out and stay on pages. Remembered.
+ */
+let _viewMode = "page";
+const VIEW_MODES = ["page", "scroll"];
+/** The continuous score's horizontal stretch: Verovio's spacingLinear. Its
+ *  own default (0.25) packs the one system about 2.5 times tighter than the
+ *  page view, whose encoded breaks justify some seven measures across the
+ *  page (measured on Fledermaus, 2026-12-01). Remembered. */
+const CONT_SPACING_CHOICES = [0.25, 0.5, 0.75, 1]; // Verovio's own range ends at 1
+let _contSpacing = 0.75;
+/** The continuous strip's time scale, in seconds per strip width; null
+ *  matches the score (its median pixels per second), so the connectors stand
+ *  near upright. Remembered. */
+const CONT_SEC_CHOICES = [5, 10, 20, 30];
+let _contSecPerView = null;
+/** Fit-to-height never draws the score larger than this many pixels per
+ *  layout unit: the page view's own largest (a page fills the pane's width at
+ *  exactly 1). Without it a two-staff score fills the pane's height with
+ *  giant notes (ruled 2026-12-01). */
+const CONT_MAX_SCALE = 1;
+/** Seconds of view kept clear on either side of a selection before the view
+ *  moves to it, as a fraction of the view. */
+const CONT_EDGE_FRAC = 0.08;
+/** How long the view takes to glide to a new place (a step, a jump, the
+ *  follower catching up): quick, but never a cut. */
+const CONT_GLIDE_MS = 320;
+/** Keep the selected onset's notes in view: a score zoomed past its pane is
+ *  scrolled so the onset's highest note shows (and the rest, where it fits) —
+ *  in the page view sideways too. Off, the score stays where the hand left
+ *  it. Both views; remembered (user, 2026-12-01). */
+let _noteFollow = true;
+/** The continuous view's up-and-down move to an onset's notes: short, so it
+ *  reads as one motion with the score passing sideways. */
+const NOTE_FOLLOW_MS = 180;
 /** Suppress the AUTO-replay after a commit — offered as its inverse,
  *  "Auto-replay" (on by default), remembered like Auto-page. The commit
  *  itself always happens: it is being dragged back through the span that
@@ -571,6 +611,15 @@ const PREF_FIELDS = [
   ["scorelessStripHeightPx", () => _scorelessStripHeightPx, (v) => (_scorelessStripHeightPx = v), _pxOrNull],
   ["laneWeights", () => (_laneWeights ? { ..._laneWeights } : null), (v) => (_laneWeights = v && { ...v }), _weightsOrNull],
   ["refLaneWeights", () => (_refLaneWeights ? { ..._refLaneWeights } : null), (v) => (_refLaneWeights = v && { ...v }), _weightsOrNull],
+  ["viewMode", () => _viewMode, (v) => (_viewMode = v), _oneOf(VIEW_MODES)],
+  ["contSpacing", () => _contSpacing, (v) => (_contSpacing = v), _oneOf(CONT_SPACING_CHOICES)],
+  ["noteFollow", () => _noteFollow, (v) => (_noteFollow = v), _isBool],
+  [
+    "contSecPerView",
+    () => _contSecPerView,
+    (v) => (_contSecPerView = v),
+    (v) => v === null || CONT_SEC_CHOICES.includes(v),
+  ],
 ];
 
 function _prefsSnapshot() {
@@ -1239,6 +1288,8 @@ function _paintFrame() {
  *  it — the viewBox scaling absorbs small deltas as letterboxing. */
 function _derivedFitsPane(w, h) {
   if (!_derived || !_derived.dims) return false;
+  if (_derived.layoutKey !== _layoutKey()) return false; // laid out for the other view
+  if (_contWanted()) return true; // one system: no pane size enters the layout
   const dw = Math.abs(_derived.dims.w - w);
   // Height is deliberately NOT compared: with one system per page and the page
   // box tracking content, the pane's height never enters the page model — the
@@ -1337,6 +1388,7 @@ export async function enterFixMode(entryFile) {
     soundingGroupIx: null,
     followFloor: null, // { ix, untilT } — holds the follower after a seek
     playHeld: false, // a marker interaction holds this playback (_holdPlayback)
+    cont: null, // the continuous score's view state (_contMount), or null
     keydownHandler: null,
     keyupHandler: null,
     blurHandler: null,
@@ -1428,11 +1480,20 @@ export async function enterFixMode(entryFile) {
     // Layout for THIS pane size (the expensive part prewarm normally covers).
     _applyFixLayoutAt(w, h);
     _derived.dims = { w, h };
+    _derived.layoutKey = _layoutKey();
     _derived.pageCount = tk.getPageCount();
     _derived.svgCache.clear();
     _assignGroupPages(f.groups);
   }
   f.pageCount = _derived.pageCount;
+  if (_contActive() && !f.pageSvgCache.has(1)) {
+    // The one system is seconds of rendering on an orchestral score, even
+    // when its layout was prewarmed: the overlay goes up (and paints) first.
+    _showFixLoading("Rendering the continuous score…");
+    _lastEntry.spinnerShown = true;
+    await _paintFrame();
+    if (_fix !== f) return;
+  }
   // Opening the score↔ref correction is what "reviewing" it means to the
   // chooser's lock — whether or not an anchor is laid.
   if (f.mode === "score-ref") _scoreRefReviewed = true;
@@ -1680,8 +1741,9 @@ function _finishEntry(f) {
       // HEIGHT never changes the page model, only the on-screen scale (the
       // CSS fit) — so a height-only change takes the light re-fit, and only
       // a width change pays for a relayout. Score-less, only the strip refits.
+      // The continuous score is one system at any width: it only re-fits.
       if (f.scoreless) _refitStrip();
-      else if (widthChanged) _onResize();
+      else if (widthChanged && !_contActive()) _onResize();
       else _refitScorePane();
     }, 150);
   });
@@ -1974,8 +2036,10 @@ function _runPrewarm() {
   _assignGroupPages(groups);
   const svgCache = new Map();
   const firstPage = groups[0]?.page || 1;
-  svgCache.set(firstPage, tk.renderToSVG(firstPage, {}));
-  _derived = { fresh, groups, dims, pageCount, svgCache };
+  // The continuous score renders at entry, behind the loading overlay: its
+  // one system is seconds of work that would freeze the listening screen.
+  if (!_contWanted()) svgCache.set(firstPage, tk.renderToSVG(firstPage, {}));
+  _derived = { fresh, groups, dims, layoutKey: _layoutKey(), pageCount, svgCache };
   _fillChooserTotals(); // the chooser that started this prewarm may be open
   // The engine's runtime is the other half of a slow entry: warm it now too.
   _warmRuntime();
@@ -2973,6 +3037,76 @@ function _buildDom(contentEl, waveformsEl) {
     : fieldset("fix-fs-score", "Score", "Collapse / expand the score controls");
   fsScore.body.append(pageCtl);
   if (sectionSel) fsScore.body.append(sectionSel);
+  // The view: by page, or the continuous score with its own two scales (the
+  // score's stretch, the strip's seconds per view). Score-less has no score.
+  let viewSel = null;
+  let contRow = null;
+  if (!f.scoreless) {
+    const row = (cls, forId, text, sel) => {
+      const r = document.createElement("div");
+      r.className = `fix-nav-row ${cls}`;
+      const l = document.createElement("label");
+      l.htmlFor = forId;
+      l.textContent = text;
+      l.title = sel.title;
+      r.append(l, sel);
+      return r;
+    };
+    viewSel = mkSelect(
+      "fix-view-mode",
+      "How the score is laid out: one system per page, or continuous — the whole piece as " +
+        "one system that scrolls under the playhead, over a strip at a fixed time scale",
+      [
+        ["page", "By page"],
+        ["scroll", "Continuous"],
+      ],
+      _viewMode,
+      (v) => {
+        _setViewMode(v).catch((err) => console.error("fix mode: view change failed:", err));
+      },
+    );
+    const spacingSel = mkSelect(
+      "fix-cont-spacing",
+      "How far the continuous score is stretched sideways (the score is laid out again)",
+      CONT_SPACING_CHOICES.map((v) => [v, `${Math.round((v / 0.25) * 100)} %`]),
+      _contSpacing,
+      (v) => {
+        _setContSpacing(Number(v)).catch((err) => console.error("fix mode: re-spacing failed:", err));
+      },
+    );
+    const secSel = mkSelect(
+      "fix-cont-zoom",
+      "The strip's time scale in the continuous view: matched to the score's own pace, " +
+        "or a fixed number of seconds across the strip",
+      [["match", "match score"], ...CONT_SEC_CHOICES.map((v) => [v, `${v} s`])],
+      _contSecPerView === null ? "match" : _contSecPerView,
+      (v) => _setContSecPerView(v === "match" ? null : Number(v)),
+    );
+    contRow = document.createElement("div");
+    contRow.className = "fix-cont-row";
+    contRow.hidden = _viewMode === "page";
+    contRow.append(
+      row("fix-cont-spacing-row", "fix-cont-spacing", "Stretch", spacingSel),
+      row("fix-cont-zoom-row", "fix-cont-zoom", "Strip", secSel),
+    );
+    fsScore.body.append(row("fix-view-row", "fix-view-mode", "View", viewSel), contRow);
+    const [followRow] = _navCheckbox(
+      "fix-note-follow",
+      "Keep notes in view",
+      "Scroll a zoomed score so the selected or sounding notes stay visible, the highest " +
+        "note first — off: the score stays where you scrolled it",
+      _noteFollow,
+      (on) => {
+        _noteFollow = on;
+        if (on && _fix) {
+          _fix.noteFollowHeld = false;
+          _followNotes();
+        }
+      },
+    );
+    followRow.classList.add("fix-note-follow-row");
+    fsScore.body.append(followRow);
+  }
   const fsPlayback = fieldset("fix-fs-playback", "Playback", "Collapse / expand playback options");
   const runOnSel = mkSelect(
     "fix-run-on",
@@ -3267,8 +3401,16 @@ function _buildDom(contentEl, waveformsEl) {
   scoreSvg.className = "fix-score-svg";
   scoreScroll.appendChild(scoreSvg);
   score.appendChild(scoreScroll);
+  // The continuous score's sticky column (_contBuildColumn): beside the
+  // scroller, not in it, so it stays put while the score passes.
+  const scoreLabels = document.createElement("div");
+  scoreLabels.className = "fix-score-labels";
+  scoreLabels.hidden = true;
+  scoreLabels.addEventListener("wheel", (e) => _onContWheel(e, true), { passive: false });
+  score.appendChild(scoreLabels);
   scoreSvg.addEventListener("click", (e) => _onScoreClick(e));
   scoreScroll.addEventListener("scroll", () => _onScoreScroll(), { passive: true });
+  scoreScroll.addEventListener("wheel", (e) => _onContWheel(e, true), { passive: false });
   // Score-less: the reference recording's own lanes take the score's slot,
   // unwarped, over the page's reference-time window (canvases only — the pane
   // never scrolls on its own, so it needs no WaveSurfer).
@@ -3374,6 +3516,7 @@ function _buildDom(contentEl, waveformsEl) {
 
   const strip = document.createElement("div");
   _applyStripSizing(strip);
+  strip.addEventListener("wheel", (e) => _onContWheel(e, false), { passive: false });
   // The lane stack: waveform, mel spectrogram, onset curve — one column above
   // the playhead's gutter, all three at the waveform's zoom + scroll.
   const lanes = document.createElement("div");
@@ -3489,7 +3632,10 @@ function _buildDom(contentEl, waveformsEl) {
     ...refEls,
     gap,
     scoreScroll,
+    scoreLabels,
     zoomSel,
+    viewSel,
+    contRow,
     strip,
     lanes,
     stripWs,
@@ -3633,10 +3779,10 @@ export function fixTransport(action) {
       _turnPage(1);
       break;
     case "page-first":
-      _gotoPage(1);
+      _gotoEdge(false);
       break;
     case "page-last":
-      _gotoPage(_fix.pageCount);
+      _gotoEdge(true);
       break;
     case "mark":
       // The mark button is hidden while correcting (CSS, on
@@ -3716,7 +3862,35 @@ function _redoLayout() {
  */
 function _applyFixLayoutAt(w, h) {
   const factor = 100 / FIX_SCALE;
+  if (_contWanted()) {
+    // The continuous score: the whole piece as ONE system, at its natural
+    // height and whatever width it needs. Nothing about it depends on the
+    // pane, so a resize never lays it out again.
+    tk.setOptions({
+      scale: FIX_SCALE,
+      pageWidth: Math.max(400, Math.floor((w || 800) * factor)),
+      pageHeight: Math.max(400, Math.floor((h || 500) * factor)),
+      adjustPageHeight: true,
+      adjustPageWidth: true,
+      breaks: "none",
+      spacingLinear: _contSpacing,
+      systemMaxPerPage: 1,
+      footer: "none",
+      header: "none",
+      svgViewBox: true,
+    });
+    // redoLayout does NOT re-space a breaks-"none" layout whose spacing alone
+    // changed (measured 2026-12-01: same width before and after, with or
+    // without its cache reset); only a change of breaks or a reload does.
+    if (_tkLayout && _tkLayout.startsWith("none:") && _tkLayout !== _layoutKey()) tk.loadData(getMeiXml());
+    else _redoLayout();
+    _tkLayout = _layoutKey();
+    return;
+  }
+  _tkLayout = "page";
   tk.setOptions({
+    adjustPageWidth: false,
+    spacingLinear: _defaultSpacingLinear(),
     scale: FIX_SCALE,
     pageWidth: Math.max(400, Math.floor((w || 800) * factor)),
     pageHeight: Math.max(400, Math.floor((h || 500) * factor)),
@@ -3733,6 +3907,40 @@ function _applyFixLayoutAt(w, h) {
     svgViewBox: true,
   });
   _redoLayout();
+}
+
+/** Verovio's own spacingLinear, which the page view lays out with (asked of
+ *  the toolkit once; 0.25 in every release this was checked against). */
+let _spacingLinearDefault = null;
+function _defaultSpacingLinear() {
+  if (_spacingLinearDefault === null) {
+    let v = NaN;
+    try {
+      v = Number(tk.getDefaultOptions?.().spacingLinear);
+    } catch (_) {}
+    _spacingLinearDefault = Number.isFinite(v) && v > 0 ? v : 0.25;
+  }
+  return _spacingLinearDefault;
+}
+
+/** What the toolkit's resident layout was last made as by _applyFixLayoutAt
+ *  (a _layoutKey), or null before the first. */
+let _tkLayout = null;
+
+/** Whether the layout wanted now is the continuous one. */
+function _contWanted() {
+  return _viewMode !== "page" && !_scoreless();
+}
+
+/** Whether the open session shows the continuous score. */
+function _contActive() {
+  return !!_fix && !_fix.scoreless && _viewMode !== "page";
+}
+
+/** What the resident layout was made for: a cached one is only reused for
+ *  the same view (and, continuous, the same stretch). */
+function _layoutKey() {
+  return _contWanted() ? `none:${_contSpacing}` : "page";
 }
 
 function _pageOfGroup(g) {
@@ -3800,6 +4008,22 @@ function _syncPageInput() {
   const f = _fix;
   const inp = f?.els?.pageInput;
   if (!inp) return;
+  if (f.cont && _contActive()) {
+    // The continuous score has no pages: the field is the BAR of the selected
+    // onset, by the score's own measure numbers.
+    const bars = f.cont.bars;
+    const k = _contBarIxAtQ(f.groups[f.selGroupIx]?.q);
+    f.els.pagePrefix.textContent = "Bar ";
+    inp.title = "Go to bar: type a measure number and press Enter (Home / End: first / last bar)";
+    inp.setAttribute("aria-label", "Bar number");
+    inp.max = String(bars.length ? Math.max(bars.length, bars[bars.length - 1].n) : 1);
+    f.els.pageTotal.textContent = bars.length ? ` / ${bars[bars.length - 1].n}` : "";
+    if (document.activeElement !== inp) inp.value = k === -1 ? "" : String(bars[k].n);
+    return;
+  }
+  if (!f.scoreless) f.els.pagePrefix.textContent = "Page ";
+  inp.title = "Go to page: type a number and press Enter (Home / End: first / last page)";
+  inp.setAttribute("aria-label", "Page number");
   inp.max = String(f.pageCount);
   f.els.pageTotal.textContent = ` / ${f.pageCount}`;
   if (document.activeElement !== inp) inp.value = String(f.page);
@@ -3834,9 +4058,19 @@ function _renderPage(page) {
   f.els.scoreSvg.querySelectorAll("g[id]").forEach((g) => {
     f.pageIndex.set(g.id, g);
   });
+  if (_contActive()) _contMount();
+  else if (f.cont) {
+    if (f.cont.animRaf) cancelAnimationFrame(f.cont.animRaf);
+    f.cont = null;
+    f.els.scoreEl.classList.remove("fix-score-cont");
+    if (f.els.scoreLabels) {
+      f.els.scoreLabels.replaceChildren();
+      f.els.scoreLabels.hidden = true;
+    }
+  }
   _applyScoreZoom(); // size the page BEFORE the geometry reads its rects
   _buildPageGeometry(page);
-  f.els.pagePrefix.textContent = "Page ";
+  _syncViewControls();
   _syncPageInput();
   _updateStripWindow();
   _scheduleRedraw();
@@ -3894,6 +4128,7 @@ function _scoreContentBottomScreen() {
 
 function _buildPageGeometry(page) {
   const f = _fix;
+  if (f.cont && _contActive()) return _contBuildGeometry();
   const rootRect = f.els.root.getBoundingClientRect();
   f.underlayByGroup = new Map();
   f.els.scoreSvg.querySelector(".fix-underlay")?.remove(); // idempotent
@@ -3950,6 +4185,33 @@ function _applyUnderlaySelection() {
   const f = _fix;
   if (!f?.underlayByGroup) return;
   const sel = f.groups[f.selGroupIx];
+  if (f.cont && _contActive()) {
+    // Every onset of the piece has a line here: the widths are set once per
+    // scale, and a selection touches only the line it leaves and the one it
+    // lands on (the follower selects several times a second).
+    const c = f.cont;
+    const u = f.underlayUnitsPerPx;
+    if (c.underlayScale !== u) {
+      for (const line of f.underlayByGroup.values()) {
+        line.classList.remove("fix-underlay-sel");
+        line.setAttribute("stroke-width", (1.2 * u).toFixed(1));
+      }
+      c.underlayScale = u;
+      c.selLine = null;
+    }
+    const line = f.underlayByGroup.get(sel) || null;
+    if (line === c.selLine) return;
+    if (c.selLine) {
+      c.selLine.classList.remove("fix-underlay-sel");
+      c.selLine.setAttribute("stroke-width", (1.2 * u).toFixed(1));
+    }
+    if (line) {
+      line.classList.add("fix-underlay-sel");
+      line.setAttribute("stroke-width", (1.8 * u).toFixed(1));
+    }
+    c.selLine = line;
+    return;
+  }
   for (const [g, line] of f.underlayByGroup) {
     const selected = g === sel;
     line.classList.toggle("fix-underlay-sel", selected);
@@ -3961,7 +4223,15 @@ function _applyUnderlaySelection() {
 }
 
 function _turnPage(delta) {
+  if (_fix.cont && _contActive()) return _contStep(delta);
   _gotoPage(_fix.page + delta);
+}
+
+/** First / last: the page's, or continuous, the bar's. */
+function _gotoEdge(last) {
+  const f = _fix;
+  if (f.cont && _contActive()) return _contGotoBarIx(last ? f.cont.bars.length - 1 : 0);
+  _gotoPage(last ? f.pageCount : 1);
 }
 
 /** Go to a page (clamped): the transport's arrows, first / last, Home / End,
@@ -4051,6 +4321,7 @@ function _syncSectionMenu() {
 
 function _gotoPage(page) {
   const f = _fix;
+  if (f.cont && _contActive()) return _contGotoBar(page);
   _commitPendingNudge();
   page = Math.min(Math.max(1, Math.round(page)), f.pageCount);
   if (!Number.isFinite(page) || page === f.page) {
@@ -4212,6 +4483,7 @@ function _paddedPageWindow(timesOf, duration) {
 
 /** Zoom + scroll the strip so the current page's window fills it. */
 function _updateStripWindow() {
+  if (_fix?.cont && _contActive()) return _contApplyView();
   const { t0, t1 } = _pageWindow();
   _applyStripWindow(t0, t1);
 }
@@ -4227,6 +4499,7 @@ function _updateStripWindow() {
 function _growStripWindow() {
   const f = _fix;
   if (!f?.stripWindow) return;
+  if (_contActive()) return; // a fixed scale: nothing leaves by a refill
   const times = _pageTimes(f.page);
   if (!times.length) return;
   const { t0, t1 } = f.stripWindow;
@@ -4265,6 +4538,11 @@ function _applyStripWindow(t0, t1) {
 function _timeToStripX(t) {
   const f = _fix;
   if (!f.stripWS) return null;
+  // A redraw asks this for every tick while it is also adding connectors:
+  // each scrollLeft read after a DOM write is a forced layout of the whole
+  // document, which with the continuous score mounted cost 87 % of a frame
+  // (profiled on Fledermaus, 2026-12-01). The redraw reads it once.
+  if (f.stripLeftMemo !== null && f.stripLeftMemo !== undefined) return t * f.stripPps - f.stripLeftMemo;
   const scrollEl = f.stripWS.getWrapper().parentElement;
   return t * f.stripPps - scrollEl.scrollLeft;
 }
@@ -4274,6 +4552,909 @@ function _stripXToTime(x) {
   if (!f.stripWS || !f.stripPps) return null;
   const scrollEl = f.stripWS.getWrapper().parentElement;
   return (x + scrollEl.scrollLeft) / f.stripPps;
+}
+
+// ---------------------------------------------------------------------------
+// The continuous score: one system, scrolling (student feedback, item 8)
+//
+// ONE state places both panes: the ANCHOR, a time (f.cont.t). The strip is
+// linear in time at a fixed scale and shows the anchor at its middle; the
+// score scrolls so that the anchor's place in the notation (interpolated
+// between the onsets either side) sits directly above it. So a connector is
+// upright at the anchor and leans away from it on either side, and the score
+// moves unevenly while the strip moves evenly. Following playback moves the
+// anchor with the playhead; steps and jumps glide it.
+//
+// The whole piece is one page to the page model (every group is on page 1),
+// so nothing ever "turns": what the page was to drawing, selecting, and
+// hit-testing is here the groups in view (_viewGroups).
+// ---------------------------------------------------------------------------
+
+const _easeInOut = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+
+/** A freshly mounted one-system svg: its size in layout units. The anchor is
+ *  carried over a relayout (a new stretch must not lose the place). */
+function _contMount() {
+  const f = _fix;
+  const outer = f.els.scoreSvg.querySelector("svg");
+  const vb = outer?.viewBox?.baseVal;
+  const prev = f.cont;
+  if (prev?.animRaf) cancelAnimationFrame(prev.animRaf);
+  f.cont = {
+    outer,
+    vbW: vb?.width || 0,
+    vbH: vb?.height || 0,
+    scale: 0, // px per layout unit (_contApplyZoom)
+    padX: 0, // blank run-in either side, so either end can reach the anchor
+    measures: [], // { el, x0, x1, on } in layout units: what the culling walks
+    culled: 0,
+    geomFor: null, // the svg the geometry below was read from
+    unitsPerSec: 0, // the score's median pace, for "match the score"
+    bars: [], // { id, q, n } in score order
+    t: prev?.t ?? null, // THE ANCHOR
+    ppsApplied: 0,
+    wsApplied: null,
+    anim: null, // a glide in progress: { from, to, at, ms }
+    animRaf: 0,
+    glide: null, // the follower catching up: { d0, at }
+    prevPlayT: null,
+    selLine: null,
+    underlayScale: 0,
+    paneH: 0, // the scroller's height, and its scrollTop, as last set or seen
+    vTop: 0,
+    vAnim: null, // an up-and-down glide: { from, to, at }
+  };
+  f.els.scoreEl.classList.add("fix-score-cont");
+}
+
+/** Size the one system: fitted to the pane's HEIGHT (capped, so two staves do
+ *  not fill it with giant notes), times the zoom's percentage. */
+function _contApplyZoom() {
+  const f = _fix;
+  const c = f.cont;
+  const sc = f.els.scoreScroll;
+  f.els.scoreEl.classList.remove("fix-score-zoomed");
+  _syncZoomSelect();
+  const W = sc.clientWidth;
+  const H = sc.clientHeight;
+  if (!(c.outer && c.vbW > 0 && c.vbH > 0 && W && H)) return;
+  const s = (Math.min(H / c.vbH, CONT_MAX_SCALE) * _effectiveZoomPct()) / 100;
+  const w = c.vbW * s;
+  const h = c.vbH * s;
+  c.scale = s;
+  c.padX = Math.round(W / 2);
+  c.outer.style.width = `${w}px`;
+  c.outer.style.height = `${h}px`;
+  const box = f.els.scoreSvg;
+  box.style.boxSizing = "content-box";
+  box.style.width = `${w}px`;
+  box.style.height = `${h}px`;
+  box.style.padding = `0 ${c.padX}px`;
+  box.style.marginTop = h < H ? `${Math.round((H - h) / 2)}px` : "";
+  c.paneH = H;
+  c.vAnim = null;
+  c.vTop = sc.scrollTop;
+  f.underlayUnitsPerPx = 1 / s;
+  if (c.geomFor) {
+    _contSizeColumn();
+    _applyUnderlaySelection();
+    _contApplyView();
+  }
+}
+
+/**
+ * The one system's geometry, read ONCE per mounted svg, in layout units (a
+ * zoom only rescales it): each onset group's x and its in-score line, and
+ * each measure's extent for the culling. Read with every measure displayed —
+ * a hidden element has no box.
+ */
+function _contBuildGeometry() {
+  const f = _fix;
+  const c = f.cont;
+  if (!c?.outer) return;
+  if (c.geomFor === c.outer) {
+    _applyUnderlaySelection();
+    return;
+  }
+  f.underlayByGroup = new Map();
+  const s = c.scale;
+  if (!(s > 0)) return; // the pane has no size yet: the next re-fit reads it
+  const oRect = c.outer.getBoundingClientRect();
+  c.measures = [...c.outer.querySelectorAll("g.measure")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { el, x0: (r.left - oRect.left) / s, x1: (r.right - oRect.left) / s, on: true };
+  });
+  const svgNS = "http://www.w3.org/2000/svg";
+  const underlay = document.createElementNS(svgNS, "g");
+  underlay.classList.add("fix-underlay");
+  for (const g of f.groups) {
+    g.xScore = null;
+    g.xU = null;
+    let xSum = 0;
+    let n = 0;
+    let yTop = Infinity;
+    let yBot = -Infinity;
+    g.yTopU = null;
+    g.yBotU = null;
+    for (const id of g.ids) {
+      const el = f.pageIndex.get(id);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      xSum += r.x + r.width / 2;
+      yTop = Math.min(yTop, r.top);
+      yBot = Math.max(yBot, r.bottom);
+      n++;
+    }
+    if (!n) continue;
+    g.xU = (xSum / n - oRect.left) / s;
+    const y1 = (yTop - oRect.top) / s;
+    g.yTopU = y1;
+    g.yBotU = (yBot - oRect.top) / s;
+    if (!(y1 < c.vbH)) continue;
+    const line = document.createElementNS(svgNS, "line");
+    line.setAttribute("x1", g.xU.toFixed(1));
+    line.setAttribute("y1", y1.toFixed(1));
+    line.setAttribute("x2", g.xU.toFixed(1));
+    line.setAttribute("y2", c.vbH.toFixed(1));
+    f.underlayByGroup.set(g, line);
+    underlay.appendChild(line);
+  }
+  if (underlay.childNodes.length) c.outer.insertBefore(underlay, c.outer.firstChild);
+  _contBuildColumn();
+  _contSizeColumn();
+  c.geomFor = c.outer;
+  c.selLine = null;
+  c.underlayScale = 0;
+  // The score's pace, in layout units per second: the median over
+  // neighbouring onsets (a mean would be dragged by fermatas and gaps).
+  const rates = [];
+  let prev = null;
+  for (const g of f.groups) {
+    if (g.xU === null) continue;
+    const t = _groupStripTime(g);
+    if (!Number.isFinite(t)) continue;
+    if (prev && t - prev.t > 0.05 && g.xU > prev.x) rates.push((g.xU - prev.x) / (t - prev.t));
+    prev = { t, x: g.xU };
+  }
+  rates.sort((a, b) => a - b);
+  c.unitsPerSec = rates.length ? rates[rates.length >> 1] : 0;
+  _contBuildBars();
+  _applyUnderlaySelection();
+}
+
+/** MEI measure numbers by xml:id (the bar field shows the score's own). */
+let _measureNCache = { text: null, map: new Map() };
+function _measureNumbers() {
+  const text = getMeiXml();
+  if (_measureNCache.text !== text) {
+    const map = new Map();
+    for (const m of (text || "").matchAll(/<measure\b[^>]*>/g)) {
+      const id = /\bxml:id="([^"]+)"/.exec(m[0]);
+      const n = /\sn="([^"]+)"/.exec(m[0]);
+      if (id && n) map.set(id[1], n[1]);
+    }
+    _measureNCache = { text, map };
+  }
+  return _measureNCache.map;
+}
+
+/** The bars, from the timemap's measure starts, in score order. */
+function _contBuildBars() {
+  const c = _fix.cont;
+  const starts = timemap
+    .filter((e) => "measureOn" in e && "qstamp" in e)
+    .sort((a, b) => a.qstamp - b.qstamp);
+  const nOf = _measureNumbers();
+  const seen = new Set();
+  c.bars = [];
+  for (const e of starts) {
+    if (seen.has(e.measureOn)) continue;
+    seen.add(e.measureOn);
+    const n = Number(nOf.get(e.measureOn));
+    c.bars.push({ id: e.measureOn, q: e.qstamp, n: Number.isFinite(n) ? n : c.bars.length + 1 });
+  }
+}
+
+/** The bar holding score quarter q (the last one starting at or before it). */
+function _contBarIxAtQ(q) {
+  const bars = _fix.cont?.bars || [];
+  let lo = 0;
+  let hi = bars.length - 1;
+  if (hi < 0 || !Number.isFinite(q)) return -1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (bars[mid].q <= q + GROUP_MATCH_TOL_Q) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** The strip time of score quarter q: an onset's own time when one starts
+ *  there, else interpolated between the onsets either side. */
+function _contTimeAtQ(q) {
+  const gs = _fix.groups;
+  let lo = 0;
+  let hi = gs.length - 1;
+  if (hi < 0) return NaN;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (gs[mid].q < q - GROUP_MATCH_TOL_Q) lo = mid + 1;
+    else hi = mid;
+  }
+  const t = _groupStripTime(gs[lo]);
+  if (lo === 0 || gs[lo].q <= q + GROUP_MATCH_TOL_Q) return t;
+  const tp = _groupStripTime(gs[lo - 1]);
+  if (!(gs[lo].q > gs[lo - 1].q) || !Number.isFinite(tp)) return t;
+  return tp + ((t - tp) * (q - gs[lo - 1].q)) / (gs[lo].q - gs[lo - 1].q);
+}
+
+/** The score's x (layout units) at strip time t: between the onsets either
+ *  side, linearly; beyond the first or last, at the score's median pace. */
+function _contXAtTime(t) {
+  const f = _fix;
+  const c = f.cont;
+  const gs = f.groups;
+  let a = _groupIxAtTime(t);
+  let b = a + 1;
+  while (a >= 0 && gs[a].xU == null) a--;
+  while (b < gs.length && (gs[b].xU == null || !Number.isFinite(_groupStripTime(gs[b])))) b++;
+  if (a < 0 && b >= gs.length) return 0;
+  if (a < 0) return gs[b].xU - (_groupStripTime(gs[b]) - t) * c.unitsPerSec;
+  const ta = _groupStripTime(gs[a]);
+  if (b >= gs.length) return gs[a].xU + (t - ta) * c.unitsPerSec;
+  const tb = _groupStripTime(gs[b]);
+  if (!(tb > ta)) return gs[a].xU;
+  return gs[a].xU + ((gs[b].xU - gs[a].xU) * (t - ta)) / (tb - ta);
+}
+
+/** The strip's fixed scale, px per second: the chosen seconds per view, or
+ *  the score's own pace; never fewer than 2 s or more than 90 s across. */
+function _contPps() {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.els.stripWs.clientWidth || 1;
+  let pps = _contSecPerView ? w / _contSecPerView : c.unitsPerSec * c.scale;
+  if (!(pps > 0)) pps = w / 10;
+  return Math.min(w / 2, Math.max(w / 90, pps));
+}
+
+/** Where a hand-moved view may put the anchor: a view's half inside either
+ *  end, so no travel is spent where the strip cannot scroll further. */
+function _contClampT(t) {
+  const f = _fix;
+  const dur = f.stripSource?.duration || 0;
+  const half = (f.els.stripWs.clientWidth || 0) / (2 * _contPps());
+  if (!(dur > 0)) return Math.max(0, t);
+  if (dur <= 2 * half) return dur / 2;
+  return Math.min(dur - half, Math.max(half, t));
+}
+
+/** Put both panes where the anchor says. */
+function _contApplyView() {
+  const f = _fix;
+  const c = f?.cont;
+  if (!c) return;
+  const w = f.els.stripWs.clientWidth;
+  if (!w) return;
+  const pps = _contPps();
+  if (c.t === null) {
+    const tSel = f.groups[f.selGroupIx] ? _groupStripTime(f.groups[f.selGroupIx]) : 0;
+    c.t = _contClampT(Number.isFinite(tSel) ? tSel : 0);
+  }
+  f.stripPps = pps;
+  let left = Math.max(0, c.t * pps - w / 2);
+  if (f.stripWS && f.stripSource) {
+    // The zoom is a re-render of the waveform: once per scale, never per frame.
+    if (c.ppsApplied !== pps || c.wsApplied !== f.stripWS) {
+      try {
+        f.stripWS.zoom(pps);
+        c.ppsApplied = pps;
+        c.wsApplied = f.stripWS;
+      } catch (_) {
+        /* renderer not ready yet; its `ready` comes back through here */
+      }
+    }
+    const scrollEl = f.stripWS.getWrapper().parentElement;
+    scrollEl.scrollLeft = left;
+    left = scrollEl.scrollLeft; // where it could actually go (either end stops it)
+  }
+  f.stripWindow = { t0: left / pps, t1: (left + w) / pps };
+  if (c.scale > 0) {
+    const sc = f.els.scoreScroll;
+    const anchorX =
+      f.els.strip.getBoundingClientRect().left + (c.t * pps - left) - sc.getBoundingClientRect().left;
+    sc.scrollLeft = Math.round(c.padX + _contXAtTime(c.t) * c.scale - anchorX);
+    _contCull();
+    _contSyncColumn();
+  }
+  _scheduleRedraw();
+}
+
+function _contSetAnchor(t) {
+  const c = _fix?.cont;
+  if (!c) return;
+  c.t = t;
+  _contApplyView();
+}
+
+/**
+ * Hide the measures well outside the pane. The one system is some 190,000
+ * svg elements on an orchestral score, and a browser walks them all to paint
+ * a frame: about 28 ms each in Chromium, against under 17 ms with only the
+ * measures within half a pane of the view displayed (measured 2026-12-01).
+ */
+function _contCull() {
+  const f = _fix;
+  const c = f.cont;
+  if (!c.measures.length || !(c.scale > 0)) return;
+  const sc = f.els.scoreScroll;
+  const W = sc.clientWidth;
+  const lo = (sc.scrollLeft - c.padX - W * 0.5) / c.scale;
+  const hi = (sc.scrollLeft - c.padX + W * 1.5) / c.scale;
+  let off = 0;
+  for (const m of c.measures) {
+    const on = m.x1 >= lo && m.x0 <= hi;
+    if (on !== m.on) {
+      m.el.style.display = on ? "" : "none";
+      m.on = on;
+    }
+    if (!on) off++;
+  }
+  c.culled = off;
+}
+
+// --- The sticky column: who plays each staff, and under what signs ---
+
+/** Verovio's cancelling natural in a key signature (SMuFL accidentalNatural):
+ *  it says what the key WAS, so the column, which shows what the key IS,
+ *  leaves it out. */
+const _isNaturalUse = (u) => /^#E261/.test(u.getAttribute("href") || u.getAttribute("xlink:href") || "");
+
+/**
+ * The staff labels, brackets, clefs, and signatures exist once in a
+ * one-system score, at its far left; scrolled into the piece, nothing says
+ * which staff is which. One system also means every staff keeps ONE height
+ * for the whole piece — so a column pinned at the pane's left can carry
+ * clones of the labels and brackets at their own heights, and beside them,
+ * per staff, the clef, key signature, and meter IN FORCE where the column's
+ * right edge now stands (ruled 2026-12-01: it must follow the changes).
+ *
+ * Built once per mounted svg, from rects read while every measure is
+ * displayed: each sign's place along the system, by staff row, in layout
+ * units. Verovio keeps every clef, keySig, and meterSig inside its staff
+ * (probed on Fledermaus: 23 / 133 / 190 of them).
+ */
+function _contBuildColumn() {
+  const f = _fix;
+  const c = f.cont;
+  const host = f.els.scoreLabels;
+  c.col = null;
+  if (!host) return;
+  host.replaceChildren();
+  host.hidden = true;
+  const outer = c.outer;
+  const s = c.scale;
+  const def = outer.querySelector("svg"); // Verovio's definition-scale svg
+  const pm = outer.querySelector("g.page-margin");
+  const first = c.measures[0]?.el;
+  if (!def || !pm || !first || !(def.viewBox?.baseVal?.width > 0)) return;
+  const k = def.viewBox.baseVal.width / c.vbW; // definition units per layout unit
+  const oRect = outer.getBoundingClientRect();
+  const span = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width || r.height ? { x0: (r.left - oRect.left) / s, x1: (r.right - oRect.left) / s } : null;
+  };
+  const fixed = [...outer.querySelectorAll("g.label, g.grpSym")];
+  let labelsRight = 0;
+  for (const el of fixed) labelsRight = Math.max(labelsRight, span(el)?.x1 ?? 0);
+
+  const rowOf = new Map(); // staff element → its row in the system
+  const measureOf = new Map();
+  let rows = 0;
+  for (const m of c.measures) {
+    measureOf.set(m.el, m);
+    let r = 0;
+    for (const st of m.el.children) if (st.classList.contains("staff")) rowOf.set(st, r++);
+    rows = Math.max(rows, r);
+  }
+  const mk = () => Array.from({ length: rows }, () => []);
+  const sig = { clef: mk(), key: mk(), meter: mk() };
+  const maxW = { clef: 0, key: 0, meter: 0 };
+  for (const [kind, cls] of [["clef", "clef"], ["key", "keySig"], ["meter", "meterSig"]]) {
+    for (const el of outer.querySelectorAll(`g.${cls}`)) {
+      const r = rowOf.get(el.closest("g.staff"));
+      if (r === undefined) continue;
+      let drawn = span(el);
+      // Where it takes force: its own left edge; a sign with nothing to
+      // draw (a key of no accidentals) at its measure's.
+      const at = drawn ? drawn.x0 : (measureOf.get(el.closest("g.measure"))?.x0 ?? null);
+      if (at === null) continue;
+      if (kind === "key") {
+        let x0 = Infinity;
+        let x1 = -Infinity;
+        for (const u of el.querySelectorAll("use")) {
+          if (_isNaturalUse(u)) continue;
+          const q = span(u);
+          if (!q) continue;
+          x0 = Math.min(x0, q.x0);
+          x1 = Math.max(x1, q.x1);
+        }
+        drawn = x1 > x0 ? { x0, x1 } : null;
+      }
+      if (drawn) maxW[kind] = Math.max(maxW[kind], drawn.x1 - drawn.x0);
+      sig[kind][r].push({ at, x0: drawn ? drawn.x0 : null, el });
+    }
+    for (const list of sig[kind]) list.sort((a, b) => a.at - b.at);
+  }
+  // The slots, left to right: the labels and brackets where they are, then a
+  // column each for clef, key, and meter, as wide as the widest in the piece.
+  const firstClefs = sig.clef.map((l) => l[0]?.x0).filter((v) => Number.isFinite(v));
+  const gap = (maxW.clef || 30) * 0.3;
+  const clefX = Math.max(labelsRight + gap * 0.5, firstClefs.length ? Math.min(...firstClefs) : 0);
+  const keyX = clefX + maxW.clef + gap;
+  const meterX = keyX + (maxW.key ? maxW.key + gap : 0);
+  const colU = meterX + (maxW.meter ? maxW.meter + gap : 0);
+  // A change clef is drawn small; in the column every clef is full size.
+  const scale0 = /scale\(([^)]*)\)/.exec(sig.clef.find((l) => l.length)?.[0].el.querySelector("use")?.getAttribute("transform") || "");
+
+  const shell = outer.cloneNode(false);
+  shell.removeAttribute("id");
+  shell.removeAttribute("style");
+  shell.setAttribute("viewBox", `0 0 ${colU} ${c.vbH}`);
+  shell.setAttribute("class", "fix-score-labels-svg");
+  const defC = def.cloneNode(false);
+  defC.removeAttribute("id");
+  defC.setAttribute("viewBox", `0 0 ${colU * k} ${c.vbH * k}`);
+  const pmC = pm.cloneNode(false);
+  pmC.removeAttribute("id");
+  const svgNS = "http://www.w3.org/2000/svg";
+  const stateLayer = document.createElementNS(svgNS, "g");
+  stateLayer.setAttribute("class", "fix-labels-state");
+  for (const el of fixed) pmC.appendChild(_contCloneBare(el));
+  pmC.appendChild(stateLayer);
+  defC.appendChild(pmC);
+  shell.appendChild(defC);
+  host.appendChild(shell);
+  c.col = {
+    host, shell, stateLayer, k, colU, rows, sig,
+    slots: { clef: clefX, key: keyX, meter: meterX },
+    clefScale: scale0 ? scale0[1] : null,
+    px: 0, shown: false, top: null, key: null, drawn: 0,
+  };
+}
+
+/** A deep clone without ids (the original keeps them; the page index and
+ *  every lookup by id must go on finding the original). */
+function _contCloneBare(el) {
+  const n = el.cloneNode(true);
+  n.removeAttribute("id");
+  n.querySelectorAll("[id]").forEach((e) => e.removeAttribute("id"));
+  return n;
+}
+
+/** The column at the score's current scale. */
+function _contSizeColumn() {
+  const c = _fix.cont;
+  const col = c?.col;
+  if (!col) return;
+  col.px = Math.ceil(col.colU * c.scale);
+  col.shell.style.width = `${col.px}px`;
+  col.shell.style.height = `${c.vbH * c.scale}px`;
+  col.host.style.width = `${col.px}px`;
+  col.top = null;
+}
+
+/**
+ * Keep the column true to where the score stands: shown once the system's
+ * own left edge has gone under the pane's, level with the score (a zoomed
+ * score scrolls up and down), and carrying each staff's signs in force at
+ * its right edge. The signs are rebuilt only when one of them changes.
+ */
+function _contSyncColumn() {
+  const f = _fix;
+  const c = f.cont;
+  const col = c?.col;
+  if (!col || !(c.scale > 0)) return;
+  const sc = f.els.scoreScroll;
+  const shown = sc.scrollLeft - c.padX > 2;
+  if (col.shown !== shown) {
+    col.host.hidden = !shown;
+    col.shown = shown;
+  }
+  if (!shown) return;
+  const top = (parseFloat(f.els.scoreSvg.style.marginTop) || 0) - sc.scrollTop;
+  if (col.top !== top) {
+    col.shell.style.transform = `translateY(${top}px)`;
+    col.top = top;
+  }
+  const edge = (sc.scrollLeft - c.padX) / c.scale + col.colU;
+  const picks = [];
+  let key = "";
+  for (const kind of ["clef", "key", "meter"]) {
+    for (let r = 0; r < col.rows; r++) {
+      const list = col.sig[kind][r];
+      let lo = -1;
+      let hi = list.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (list[mid].at <= edge) lo = mid;
+        else hi = mid - 1;
+      }
+      key += `${lo},`;
+      if (lo >= 0 && list[lo].x0 !== null) picks.push([kind, list[lo]]);
+    }
+  }
+  if (key === col.key) return;
+  col.key = key;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const frag = document.createDocumentFragment();
+  for (const [kind, e] of picks) {
+    const g = document.createElementNS(svgNS, "g");
+    g.setAttribute("transform", `translate(${((col.slots[kind] - e.x0) * col.k).toFixed(1)},0)`);
+    const n = _contCloneBare(e.el);
+    if (kind === "key") {
+      n.querySelectorAll("use").forEach((u) => {
+        if (_isNaturalUse(u)) (u.closest("g.keyAccid") || u).remove();
+      });
+    } else if (kind === "clef" && col.clefScale) {
+      const u = n.querySelector("use");
+      const tr = u?.getAttribute("transform");
+      if (tr) u.setAttribute("transform", tr.replace(/scale\([^)]*\)/, `scale(${col.clefScale})`));
+    }
+    g.appendChild(n);
+    frag.appendChild(g);
+  }
+  col.stateLayer.replaceChildren(frag);
+  col.drawn = picks.length;
+  col.changes = (col.changes || 0) + 1; // test surface
+}
+
+/** Glide the view to anchor time t: quick, never a cut (the user's ruling,
+ *  2026-12-01: an unanimated move is a rug-pull). */
+function _contGlideTo(t) {
+  const f = _fix;
+  const c = f?.cont;
+  if (!c) return;
+  t = _contClampT(t);
+  c.glide = null;
+  if (c.t === null || document.hidden || Math.abs(t - c.t) * _contPps() < 1) {
+    c.anim = null;
+    _contSetAnchor(t);
+    return;
+  }
+  c.anim = { from: c.t, to: t, at: performance.now(), ms: CONT_GLIDE_MS };
+  _contAnimFrame();
+}
+
+function _contAnimFrame() {
+  const f = _fix;
+  const c = f?.cont;
+  if (!c?.anim || c.animRaf) return;
+  c.animRaf = requestAnimationFrame(() => {
+    if (_fix !== f || f.cont !== c) return;
+    c.animRaf = 0;
+    const a = c.anim;
+    if (!a) return;
+    if ((f.drag && !f.drag.keyboard) || f.marquee) {
+      c.anim = null; // the view holds still under a pressed mouse
+      return;
+    }
+    const u = Math.min(1, (performance.now() - a.at) / a.ms);
+    if (u >= 1) c.anim = null;
+    _contSetAnchor(a.from + (a.to - a.from) * _easeInOut(u));
+    if (c.anim) _contAnimFrame();
+  });
+}
+
+/**
+ * One playback frame. Following, the anchor IS the playhead, so the playhead
+ * stands at the middle and the panes pass under it; a playhead in the view's
+ * left half is waited for instead (no backward lurch at a play from the left
+ * edge, or at the start of the piece), and one further off is glided to.
+ * Held — a marker interaction, a hand scroll, or Auto-page off — the view
+ * stays where it is and playback stops as the playhead leaves by the right
+ * edge. Returns true when it stopped the playback.
+ */
+function _contFollowFrame(t) {
+  const f = _fix;
+  const c = f.cont;
+  if (!c || c.t === null) return false;
+  const w = f.stripWindow;
+  const crossed = c.prevPlayT !== null && !!w && c.prevPlayT <= w.t1 && t > w.t1;
+  c.prevPlayT = t;
+  if (_pagesHeld()) {
+    if (!crossed) return false;
+    _audPause();
+    _audSeek(Math.max(0, w.t1 - 0.01));
+    return true;
+  }
+  c.anim = null; // the follower owns the view
+  if (!c.glide) {
+    if (w && t >= w.t0 - 0.05 && t <= c.t) return false;
+    if (Math.abs(c.t - t) > 0.1) c.glide = { d0: c.t - t, at: performance.now() };
+  }
+  let off = 0;
+  if (c.glide) {
+    const u = (performance.now() - c.glide.at) / CONT_GLIDE_MS;
+    if (u >= 1) c.glide = null;
+    else off = c.glide.d0 * (1 - _easeInOut(u));
+  }
+  _contSetAnchor(t + off);
+  return false;
+}
+
+/** Bring a selected onset into view (the user's own selections only: the
+ *  follower's are at the playhead already). */
+function _contReveal(g) {
+  const f = _fix;
+  const c = f.cont;
+  if (!c || c.t === null || f.drag) return;
+  if (f.aud?.playing && !_pagesHeld()) return;
+  const t = _groupStripTime(g);
+  const w = f.stripWindow;
+  if (!Number.isFinite(t) || !w) return;
+  const m = (w.t1 - w.t0) * CONT_EDGE_FRAC;
+  // On the left, clear of the sticky column — but by less than a step or a
+  // jump leaves (_contLeadSec), or the onset it has just landed on, exactly at
+  // that lead, would read as out of view and pull the view to itself.
+  const left = Math.max(m, _contLeadSec()) - 16 / _contPps();
+  if (t >= w.t0 + left && t <= w.t1 - m) return;
+  _contGlideTo(t);
+}
+
+/** The run-in left of a place the view is stepped or jumped to: clear of the
+ *  seek's own run-up, so the playhead starts inside the view. */
+function _contLeadSec() {
+  const f = _fix;
+  const w = f.stripWindow;
+  // ...and clear of the sticky column, which would otherwise cover the notes
+  // the view was moved to show.
+  const col = f.cont?.col ? (f.cont.col.px + 24) / _contPps() : 0;
+  return Math.max(w ? (w.t1 - w.t0) * CONT_EDGE_FRAC : 0, SEEK_PREROLL_SEC + 0.2, col);
+}
+
+/** Show the stretch of the piece that starts at time t0 on the left, with
+ *  the selection on its first onset (as a page turn lands on the page's). */
+function _contShowFrom(t0) {
+  const f = _fix;
+  const w = f.stripWindow;
+  if (!w) return;
+  const lead = _contLeadSec();
+  const ix = f.groups.findIndex((g) => _groupStripTime(g) >= t0 + lead - 1e-3);
+  if (ix !== -1) _select(ix, { seek: true, reveal: false });
+  _contGlideTo(t0 + (w.t1 - w.t0) / 2);
+}
+
+/**
+ * The transport's page arrows: one view on, less a bar. Forward, the last
+ * bar wholly in view becomes the first; back, the first becomes the last.
+ * With no whole bar to carry over (a bar wider than the view, or no measure
+ * starts in the timemap), most of a view.
+ */
+function _contStep(dir) {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.stripWindow;
+  if (!c || !w) return;
+  _commitPendingNudge();
+  const span = w.t1 - w.t0;
+  const lead = _contLeadSec();
+  const starts = c.bars.map((b) => _contTimeAtQ(b.q));
+  let t0 = null;
+  if (dir > 0) {
+    for (let k = 0; k + 1 < starts.length && starts[k + 1] <= w.t1; k++) {
+      if (starts[k] - lead > w.t0 + 1e-3) t0 = starts[k] - lead;
+    }
+    if (t0 === null) t0 = w.t0 + span * 0.85;
+  } else {
+    for (let k = 0; k + 1 < starts.length && starts[k] < w.t1; k++) {
+      if (starts[k] < w.t0) continue;
+      if (starts[k + 1] + lead < w.t1 - 1e-3) t0 = starts[k + 1] + lead - span;
+      break;
+    }
+    if (t0 === null) t0 = w.t0 - span * 0.85;
+  }
+  c.lastStep = { dir, from: w.t0, to: t0 }; // test surface
+  _contShowFrom(t0);
+}
+
+/** Go to the k-th bar (0-based): its first onset selected, the bar at the
+ *  view's left. */
+function _contGotoBarIx(k) {
+  const f = _fix;
+  const c = f.cont;
+  if (!c?.bars.length) return;
+  _commitPendingNudge();
+  k = Math.min(Math.max(0, k), c.bars.length - 1);
+  const t = _contTimeAtQ(c.bars[k].q);
+  if (Number.isFinite(t)) _contShowFrom(t - _contLeadSec());
+  _syncPageInput();
+}
+
+/** The bar field: the score's own measure number, else the count along. */
+function _contGotoBar(n) {
+  const c = _fix.cont;
+  if (!c?.bars.length || !Number.isFinite(n)) {
+    _syncPageInput();
+    return;
+  }
+  const k = c.bars.findIndex((b) => b.n === n);
+  _contGotoBarIx(k !== -1 ? k : Math.round(n) - 1);
+}
+
+/**
+ * The wheel. Up-and-down over the SCORE is the score's own scroll, in either
+ * view and never the view's travel in time: a zoom taller than the pane moves,
+ * anything else stays put. Over the strip — or sideways (a trackpad, Shift)
+ * over the continuous score — it moves the view; during playback that is an
+ * interaction like any other, and holds it. The listeners sit on the panes,
+ * so the pointer's place decides, never the keyboard focus, and a dialog over
+ * the panes takes the wheel for itself.
+ */
+function _onContWheel(e, onScore) {
+  const f = _fix;
+  if (!f || e.ctrlKey || e.metaKey) return;
+  const vertical = onScore && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX);
+  // A hand on the score while it plays: the notes are not chased until the next Play.
+  if (vertical && f.aud?.playing) f.noteFollowHeld = true;
+  const c = f.cont;
+  if (!c || c.t === null || !_contActive()) return; // the page view scrolls natively
+  if (vertical) {
+    // Scrolled here, not by the browser: its own animated scroll is cut short
+    // by the per-frame sideways scroll of a following view.
+    const over = c.vbH * c.scale - (c.paneH || 0);
+    if (!(over > 1)) return;
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 16;
+    else if (e.deltaMode === 2) dy *= c.paneH;
+    e.preventDefault();
+    _contScrollTopTo((c.vAnim ? c.vAnim.to : c.vTop) + dy, { glide: false });
+    return;
+  }
+  let d = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (e.deltaMode === 1) d *= 16;
+  else if (e.deltaMode === 2) d *= f.els.stripWs.clientWidth;
+  if (!d) return;
+  e.preventDefault();
+  if (f.aud?.playing) _holdPlayback();
+  c.anim = null;
+  c.glide = null;
+  _contSetAnchor(_contClampT(c.t + d / _contPps()));
+}
+
+/** Scroll the continuous score up or down to `top` (clamped), at once or in
+ *  a short glide. `c.vTop` shadows the scroller's own scrollTop, so no frame
+ *  has to ask the layout for it. */
+function _contScrollTopTo(top, { glide = true } = {}) {
+  const f = _fix;
+  const c = f?.cont;
+  if (!c) return;
+  const max = Math.max(0, c.vbH * c.scale - (c.paneH || 0));
+  const to = Math.min(max, Math.max(0, top));
+  if (!glide || Math.abs(to - c.vTop) < 2) {
+    c.vAnim = null;
+    if (to !== c.vTop) {
+      c.vTop = to;
+      f.els.scoreScroll.scrollTop = to;
+    }
+    return;
+  }
+  const running = !!c.vAnim;
+  c.vAnim = { from: c.vTop, to, at: performance.now() };
+  if (running) return;
+  const step = () => {
+    if (_fix !== f || f.cont !== c || !c.vAnim) return;
+    const a = c.vAnim;
+    const u = Math.min(1, (performance.now() - a.at) / NOTE_FOLLOW_MS);
+    c.vTop = a.from + (a.to - a.from) * _easeInOut(u);
+    f.els.scoreScroll.scrollTop = c.vTop;
+    if (u >= 1) c.vAnim = null;
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/**
+ * Keep the selected onset's notes in view (the "Keep notes in view" switch):
+ * a short glide in either view — the page view's both ways, the continuous
+ * view's up and down. `always` is a zoom change, which re-places the score
+ * whatever the switch says, and at once, as a page turn does. A hand scroll
+ * during playback suspends it until the next Play.
+ */
+function _followNotes({ always = false, glide = !always } = {}) {
+  const f = _fix;
+  if (!f || f.scoreless) return;
+  if (!always && (!_noteFollow || (f.noteFollowHeld && f.aud?.playing))) return;
+  if (!_contActive()) {
+    if (_scoreZoom.mode === "fit") return;
+    _scrollScoreToSelection({ glide });
+    _updateScoreX();
+    return;
+  }
+  const c = f.cont;
+  const g = f.groups[f.selGroupIx];
+  if (!c || !(c.scale > 0) || !g || g.yTopU == null) return;
+  const H = c.paneH || 0;
+  if (!(c.vbH * c.scale > H + 1)) return;
+  const m = SCORE_SCROLL_MARGIN_PX;
+  const lo = g.yTopU * c.scale - m;
+  const hi = g.yBotU * c.scale + m;
+  const cur = c.vAnim ? c.vAnim.to : c.vTop;
+  let to = cur;
+  if (hi - lo > H || lo < cur) to = lo; // the highest note first
+  else if (hi > cur + H) to = hi - H;
+  if (to !== cur) _contScrollTopTo(to, { glide });
+}
+
+/** The groups a redraw, a hit-test, or a selection gesture works over: the
+ *  page's; continuous, those whose ticks are in or near the strip's window. */
+function _viewGroups({ margin = 0.5 } = {}) {
+  const f = _fix;
+  if (!_contActive() || !f.cont) return _groupsOnPage(f.page);
+  const w = f.stripWindow;
+  if (!w || !f.groups.length) return [];
+  const m = (w.t1 - w.t0) * margin;
+  const lo = Math.max(0, _groupIxAtTime(w.t0 - m));
+  const hi = _groupIxAtTime(w.t1 + m);
+  return hi < lo ? [] : f.groups.slice(lo, hi + 1);
+}
+
+/** Switch between the page view and the continuous score: a relayout. */
+async function _setViewMode(v) {
+  if (!VIEW_MODES.includes(v) || v === _viewMode) return;
+  _commitPendingNudge();
+  _viewMode = v;
+  _syncViewControls();
+  const f = _fix;
+  if (!f || f.scoreless) return;
+  await _relayout(v === "page" ? "Laying out the pages…" : "Laying out the continuous score…");
+  if (_fix === f) f.viewSwitches = (f.viewSwitches || 0) + 1; // test surface
+}
+
+async function _setContSpacing(v) {
+  if (!CONT_SPACING_CHOICES.includes(v) || v === _contSpacing) return;
+  _contSpacing = v;
+  if (_contActive()) await _relayout("Re-spacing the score…");
+}
+
+function _setContSecPerView(v) {
+  _contSecPerView = CONT_SEC_CHOICES.includes(v) ? v : null;
+  if (_contActive()) _contApplyView();
+}
+
+/** The continuous view's own controls show only while it is the view. */
+function _syncViewControls() {
+  const els = _fix?.els;
+  if (!els) return;
+  const cont = _contActive();
+  if (els.viewSel) els.viewSel.value = _viewMode;
+  if (els.contRow) els.contRow.hidden = !cont;
+  // The zoom's fit is to the pane's height here, and there is no width to fill.
+  // One system has no width to fill, its fit (to the pane's height) IS its
+  // 100 %, and below that it only leaves the pane part empty.
+  for (const o of els.zoomSel?.options || []) {
+    if (o.value === "fit" || o.value === "width" || Number(o.value) < 100) {
+      o.hidden = cont;
+      o.disabled = cont;
+    }
+  }
+  _syncZoomSelect();
+  // Auto-page has no page to turn: it is whether the view follows playback.
+  const auto = document.getElementById("fix-auto-page");
+  if (auto) {
+    const title = cont
+      ? "Follow playback with the view — off: the view stays where it is, and " +
+        "playback stops at its right edge"
+      : "Turn the page when playback reaches its end — off: play only the current " +
+        "page, stopping at its boundary";
+    auto.title = title;
+    const label = auto.parentElement?.querySelector("label");
+    if (label) label.title = title;
+  }
+  // The run-on is context past a page end; a view has none to run past.
+  const runOn = document.getElementById("fix-run-on");
+  if (runOn) runOn.disabled = cont;
 }
 
 // ---------------------------------------------------------------------------
@@ -4541,6 +5722,12 @@ function _isRefLanesReply(f, d) {
 function _applyScoreZoom() {
   const f = _fix;
   if (!f) return;
+  f.scoreGlide = null; // a glide in flight was for the page as it stood
+  if (f.cont && _contActive()) return _contApplyZoom();
+  // (What the continuous view set on the page's box.)
+  f.els.scoreSvg.style.padding = "";
+  f.els.scoreSvg.style.marginTop = "";
+  f.els.scoreSvg.style.boxSizing = "";
   if (_scoreZoom.mode === "height") _scoreZoom = { mode: "fit", pct: 100 }; // dropped (round 3)
   const svg = f.els.scoreSvg.querySelector("svg");
   const sc = f.els.scoreScroll;
@@ -4573,6 +5760,7 @@ function _applyScoreZoom() {
 
 /** The current zoom as a percentage of the fit (fill modes included). */
 function _effectiveZoomPct() {
+  if (_contActive()) return _scoreZoom.mode === "pct" ? Math.max(100, _scoreZoom.pct) : 100;
   if (_scoreZoom.mode === "pct") return _scoreZoom.pct;
   if (_scoreZoom.mode === "fit") return 100;
   const f = _fix;
@@ -4585,11 +5773,13 @@ function _effectiveZoomPct() {
 }
 
 function _setScoreZoom(mode, pct) {
+  // Continuous, 100 % is the fit: stored as the fit, so the page view keeps its own.
+  if (_contActive() && mode === "pct" && pct <= 100) mode = "fit";
   _scoreZoom = { mode, pct: mode === "pct" ? pct : mode === "fit" ? 100 : _scoreZoom.pct };
   const f = _fix;
   if (!f || f.scoreless) return;
   _applyScoreZoom();
-  _scrollScoreToSelection();
+  _followNotes({ always: true });
   _updateScoreX();
   _scheduleRedraw();
 }
@@ -4599,7 +5789,10 @@ function _stepZoom(delta) {
   const cur = _effectiveZoomPct();
   const next = Math.min(
     SCORE_ZOOM_MAX,
-    Math.max(SCORE_ZOOM_MIN, Math.round(cur / SCORE_ZOOM_STEP) * SCORE_ZOOM_STEP + delta),
+    Math.max(
+      _contActive() ? 100 : SCORE_ZOOM_MIN,
+      Math.round(cur / SCORE_ZOOM_STEP) * SCORE_ZOOM_STEP + delta,
+    ),
   );
   _setScoreZoom("pct", next);
 }
@@ -4608,7 +5801,11 @@ function _stepZoom(delta) {
 function _syncZoomSelect() {
   const sel = _fix?.els.zoomSel;
   if (!sel) return;
-  const v = _scoreZoom.mode === "pct" ? String(_scoreZoom.pct) : _scoreZoom.mode;
+  const v = _contActive()
+    ? String(_effectiveZoomPct())
+    : _scoreZoom.mode === "pct"
+      ? String(_scoreZoom.pct)
+      : _scoreZoom.mode;
   if (![...sel.options].some((o) => o.value === v)) {
     const o = document.createElement("option");
     o.value = v;
@@ -4623,6 +5820,10 @@ function _syncZoomSelect() {
 function _onScoreScroll() {
   const f = _fix;
   if (!f) return;
+  if (f.cont && _contActive()) {
+    if (!f.cont.vAnim) f.cont.vTop = f.els.scoreScroll.scrollTop; // a scrollbar drag, a key
+    _contSyncColumn(); // level with a score scrolled up or down
+  }
   _updateScoreX();
   _scheduleRedraw();
 }
@@ -4632,6 +5833,7 @@ function _onScoreScroll() {
 function _updateScoreX() {
   const f = _fix;
   if (!f) return;
+  if (_contActive()) return; // the redraw places each drawn group from its layout x
   const rootRect = f.els.root.getBoundingClientRect();
   for (const g of _groupsOnPage(f.page)) {
     let xSum = 0;
@@ -4647,10 +5849,11 @@ function _updateScoreX() {
   }
 }
 
-/** Zoomed: scroll the selected notes into the scroller's view (with margin). */
-function _scrollScoreToSelection() {
+/** Zoomed: scroll the selected notes into the scroller's view (with margin),
+ *  in a short glide unless told to cut (a zoom change, a page turn). */
+function _scrollScoreToSelection({ glide = true } = {}) {
   const f = _fix;
-  if (!f || _scoreZoom.mode === "fit") return;
+  if (!f || _scoreZoom.mode === "fit" || _contActive()) return;
   const sc = f.els.scoreScroll;
   const sels = f.els.scoreSvg.querySelectorAll(".fix-note-sel");
   if (!sels.length) return;
@@ -4668,10 +5871,44 @@ function _scrollScoreToSelection() {
   if (!Number.isFinite(left)) return;
   const sr = sc.getBoundingClientRect();
   const m = SCORE_SCROLL_MARGIN_PX;
-  if (left < sr.left + m) sc.scrollLeft -= sr.left + m - left;
-  else if (right > sr.right - m) sc.scrollLeft += right - (sr.right - m);
-  if (top < sr.top + m) sc.scrollTop -= sr.top + m - top;
-  else if (bottom > sr.bottom - m) sc.scrollTop += bottom - (sr.bottom - m);
+  // From where the scroller stands now — mid-glide included, since the rects
+  // were read there too.
+  let dx = 0;
+  let dy = 0;
+  if (left < sr.left + m) dx = -(sr.left + m - left);
+  else if (right > sr.right - m) dx = right - (sr.right - m);
+  if (top < sr.top + m) dy = -(sr.top + m - top);
+  else if (bottom > sr.bottom - m) dy = bottom - (sr.bottom - m);
+  if (!dx && !dy) return;
+  _scoreGlideTo(sc.scrollLeft + dx, sc.scrollTop + dy, glide && Math.max(Math.abs(dx), Math.abs(dy)) >= 2);
+}
+
+/** Move the page view's scroller to a place, at once or in a short glide
+ *  (the browser clamps either end). Each frame's scroll event redraws the
+ *  connectors, so they travel with the notes. */
+function _scoreGlideTo(left, top, glide) {
+  const f = _fix;
+  const sc = f.els.scoreScroll;
+  if (!glide) {
+    f.scoreGlide = null;
+    sc.scrollLeft = left;
+    sc.scrollTop = top;
+    return;
+  }
+  const running = !!f.scoreGlide;
+  f.scoreGlide = { x0: sc.scrollLeft, y0: sc.scrollTop, x1: left, y1: top, at: performance.now() };
+  if (running) return;
+  const step = () => {
+    const a = f.scoreGlide;
+    if (_fix !== f || !a) return;
+    const u = Math.min(1, (performance.now() - a.at) / NOTE_FOLLOW_MS);
+    const e = _easeInOut(u);
+    sc.scrollLeft = a.x0 + (a.x1 - a.x0) * e;
+    sc.scrollTop = a.y0 + (a.y1 - a.y0) * e;
+    if (u >= 1) f.scoreGlide = null;
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 /** Boot the worker's Python runtime ahead of a session (idempotent there) —
@@ -4731,7 +5968,7 @@ function _layoutLaneBadge(f) {
   if (!b) return;
   const busy = !!(f.lanesPending && f.lanes && !f.els.laneSpec.hidden);
   f.els.laneSpec.classList.toggle("fix-lane-busy", busy);
-  b.hidden = !busy;
+  if (b.hidden !== !busy) b.hidden = !busy; // an unchanged write still costs a style pass
   if (busy) b.style.top = `${f.els.laneSpec.offsetTop + 3}px`;
 }
 
@@ -5898,16 +7135,31 @@ function _lowerBound(arr, v) {
 function _redrawOverlays() {
   const f = _fix;
   if (!f) return;
+  f.stripLeftMemo = f.stripWS ? f.stripWS.getWrapper().parentElement.scrollLeft : null;
+  try {
+    _redrawOverlaysNow();
+  } finally {
+    f.stripLeftMemo = null;
+  }
+}
+
+function _redrawOverlaysNow() {
+  const f = _fix;
   _syncClicks(); // the clicks follow the ticks
   const strip = f.els.strip;
   const canvas = f.els.ticks;
   const w = strip.clientWidth;
   const h = strip.clientHeight;
   const wb = _lanesBottomY();
-  canvas.width = w;
-  canvas.height = h;
+  // (An attribute written with its own value still schedules a style pass:
+  // the canvas is resized only when its size changed, and cleared otherwise.)
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, w, h);
+  if (canvas.width !== w || canvas.height !== h || typeof ctx.reset !== "function") {
+    canvas.width = w;
+    canvas.height = h;
+  } else {
+    ctx.reset(); // cleared, and every drawing state back to its default
+  }
 
   _paintLanes();
   _paintRefPane();
@@ -5940,20 +7192,42 @@ function _redrawOverlays() {
   const selColor = style.getPropertyValue("--color-alignment-selected").trim() || "#ffa500";
 
   // Connectors rebuilt wholesale — a page has at most a few hundred onsets.
+  // Every layout read happens BEFORE the connectors are rebuilt: a read after
+  // a DOM write forces a layout, and the loop below writes one per tick.
   const conn = f.els.conn;
-  conn.setAttribute("viewBox", `0 0 ${f.els.root.clientWidth} ${f.els.root.clientHeight}`);
-  conn.setAttribute("width", f.els.root.clientWidth);
-  conn.setAttribute("height", f.els.root.clientHeight);
-  while (conn.firstChild) conn.removeChild(conn.firstChild);
+  const rootW = f.els.root.clientWidth;
+  const rootH = f.els.root.clientHeight;
+  const contNow = f.cont && _contActive() && f.cont.scale > 0 ? f.cont : null;
+  const contLeftNow = contNow ? contNow.outer.getBoundingClientRect().left - rootRect.x : 0;
+  const setIf = (el, name, v) => {
+    if (el.getAttribute(name) !== String(v)) el.setAttribute(name, v);
+  };
+  setIf(conn, "viewBox", `0 0 ${rootW} ${rootH}`);
+  setIf(conn, "width", rootW);
+  setIf(conn, "height", rootH);
+  // The connector lines are REUSED from one redraw to the next, and only the
+  // surplus removed at the end: a node inserted or removed makes the browser
+  // re-check the document's structural selectors, which with the continuous
+  // score's 190,000 elements mounted cost 3.5 ms a frame (traced 2026-12-01).
+  let connUsed = 0;
+  const trimConn = () => {
+    while (conn.childElementCount > connUsed) conn.removeChild(conn.lastChild);
+  };
 
   // No strip scale yet (the pane was zero-sized when the window was last
   // computed): draw nothing rather than a fan collapsed onto x = 0. The next
   // page render or resize recomputes the window and redraws.
   if (!f.stripPps) {
     f.ticksOnPage = 0;
+    trimConn();
     return;
   }
-  const pageGroups = _groupsOnPage(f.page);
+  const pageGroups = _viewGroups();
+  // Continuous: a drawn group's score-side x comes from its layout x and
+  // where the one system stands now (no rect is read per group or per frame).
+  const cont = contNow;
+  const contLeft = contLeftNow;
+  const colPx = cont?.col?.shown ? cont.col.px : 0; // a note under the sticky column has no connector
   const selGroup = f.groups[f.selGroupIx] || null;
   const dragGroup =
     f.drag && f.drag.moved && f.drag.editable
@@ -6082,6 +7356,7 @@ function _redrawOverlays() {
   ctx.globalAlpha = 1;
 
   for (const g of pageGroups) {
+    if (cont) g.xScore = g.xU == null ? null : contLeft + g.xU * cont.scale;
     const dragging = g === dragGroup;
     const t = dragging ? f.drag.curT : pushed.get(g) ?? _groupStripTime(g);
     if (!Number.isFinite(t)) continue;
@@ -6200,27 +7475,26 @@ function _redrawOverlays() {
     // across the gap onto the strip tick (faint, selected emphasised).
     if (g.xScore != null) {
       const xt = stripRect.x - rootRect.x + x;
-      if (xt < -40 || xt > f.els.root.clientWidth + 40) continue;
+      if (xt < -40 || xt > rootW + 40) continue;
       // A zoomed page: a note scrolled out of the pane has no connector, and
       // one scrolled partly out starts at the pane's edge, not above it.
       const xs = g.xScore + rootRect.x;
-      if (xs < scoreRect.left - 2 || xs > scoreRect.right + 2) continue;
+      if (xs < scoreRect.left + colPx - 2 || xs > scoreRect.right + 2) continue;
       const yFrom = Math.max(
         scoreRect.top - rootRect.y,
         Math.min(contentBottomY ?? scoreBottomY, scoreBottomY),
       );
-      const line = document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "polyline",
-      );
-      line.setAttribute(
-        "points",
-        `${g.xScore},${yFrom} ${g.xScore},${scoreBottomY} ${xt},${stripTopY}`,
-      );
-      line.setAttribute("class", selected ? "fix-conn fix-conn-sel" : "fix-conn");
-      conn.appendChild(line);
+      let line = conn.children[connUsed];
+      if (!line) {
+        line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+        conn.appendChild(line);
+      }
+      connUsed++;
+      setIf(line, "points", `${g.xScore},${yFrom} ${g.xScore},${scoreBottomY} ${xt},${stripTopY}`);
+      setIf(line, "class", selected ? "fix-conn fix-conn-sel" : "fix-conn");
     }
   }
+  trimConn();
   // Audio mode: a target anchor whose reference time no longer sits on any
   // tick (a later score↔ref edit moved the onset it was laid on) still
   // constrains the grid; it draws as a base glyph on a short stem, off any
@@ -6278,13 +7552,14 @@ function _redrawOverlays() {
  * play audits exactly the selected moment. The playback follower selects with
  * `seek: false` (it IS the playhead) and the entry/resize paths do too.
  */
-function _select(ix, { seek = false } = {}) {
+function _select(ix, { seek = false, reveal = true } = {}) {
   const f = _fix;
   if (!f.groups.length) return;
   ix = Math.min(Math.max(0, ix), f.groups.length - 1);
   f.selGroupIx = ix;
   const g = f.groups[ix];
-  if (g.page !== f.page) {
+  const turned = g.page !== f.page;
+  if (turned) {
     _renderPage(g.page);
   }
   // Score highlight: clear the previous onset's notes, mark this one's.
@@ -6298,9 +7573,10 @@ function _select(ix, { seek = false } = {}) {
   }
   if (!f.scoreless) _applyUnderlaySelection();
   _syncSectionMenu();
-  if (!f.scoreless && _scoreZoom.mode !== "fit") {
-    _scrollScoreToSelection();
-    _updateScoreX();
+  _followNotes({ glide: !turned });
+  if (f.cont && _contActive()) {
+    _syncPageInput(); // the bar of the selection
+    if (reveal) _contReveal(g);
   }
   _scheduleRedraw();
   if (seek) {
@@ -6379,7 +7655,7 @@ function _tickHit(x) {
   const f = _fix;
   let best = -1;
   let bestDist = TICK_HIT_PX + 1;
-  const pageGroups = _groupsOnPage(f.page);
+  const pageGroups = _viewGroups();
   for (const g of pageGroups) {
     const t = _groupStripTime(g);
     if (!Number.isFinite(t)) continue;
@@ -6506,8 +7782,10 @@ function _onTickMouseDown(e) {
   window.addEventListener("mousemove", f.drag.onMove);
   window.addEventListener("mouseup", f.drag.onUp);
   // Select on the press, so the score shows the grabbed onset's notes while
-  // it is dragged; the seek waits for a plain click's release.
-  _select(hit, { seek: false });
+  // it is dragged; the seek waits for a plain click's release. (No reveal,
+  // here or at the release: a tick under the mouse is in view, and the
+  // continuous score must not move under the hand.)
+  _select(hit, { seek: false, reveal: false });
 }
 
 function _onTickMouseMove(e) {
@@ -6552,7 +7830,7 @@ function _onTickMouseUp(e) {
   if (!d.moved) {
     // A plain click: select (and seek to) the grabbed onset — and, on an
     // anchored tick's base square, unanchor it.
-    _select(d.groupIx, { seek: !d.onGlyph });
+    _select(d.groupIx, { seek: !d.onGlyph, reveal: false });
     if (d.onGlyph) _unanchorGroup(d.groupIx);
     return;
   }
@@ -6561,7 +7839,7 @@ function _onTickMouseUp(e) {
     return;
   }
   f.lastDrag = { rawT: d.rawT ?? d.curT, t: d.curT, snapped: d.snapT != null };
-  _select(d.groupIx, { seek: false });
+  _select(d.groupIx, { seek: false, reveal: false });
   _commitDrop(f, d, "drag");
 }
 
@@ -6642,7 +7920,7 @@ function _onMarqueeUp(e) {
   const a = Math.min(m.x0, x1);
   const b = Math.max(m.x0, x1);
   const picked = [];
-  for (const g of _groupsOnPage(f.page)) {
+  for (const g of _viewGroups()) {
     const t = _groupStripTime(g);
     if (!Number.isFinite(t)) continue;
     const gx = _timeToStripX(t);
@@ -6666,7 +7944,14 @@ function _endMarquee(f) {
 function _toggleSelectAllOnPage() {
   const f = _fix;
   if (!f) return;
-  const ixs = _groupsOnPage(f.page).map((g) => f.groups.indexOf(g));
+  // Continuous: the ticks in view (the strip's window, no margin).
+  const ixs = _viewGroups({ margin: 0 })
+    .filter((g) => {
+      if (!_contActive()) return true;
+      const t = _groupStripTime(g);
+      return t >= f.stripWindow.t0 && t <= f.stripWindow.t1;
+    })
+    .map((g) => f.groups.indexOf(g));
   const all = ixs.length > 0 && ixs.every((ix) => f.multiSel.has(ix));
   f.multiSel = all ? new Set() : new Set(ixs);
   _scheduleRedraw();
@@ -6789,12 +8074,19 @@ async function _onResize() {
   const f = _fix;
   if (!f) return;
   if (f.scoreless) return _refitStrip();
+  return _relayout("Re-fitting the score…");
+}
+
+async function _relayout(text) {
+  const f = _fix;
+  if (!f || f.scoreless) return;
   // A pane resize (window, nav collapse, drawer) changes the page geometry
-  // wholesale: re-lay-out, re-derive the page model, and re-render around the
+  // wholesale, and so does a change of view or of the continuous score's
+  // stretch: re-lay-out, re-derive the page model, and re-render around the
   // current selection. On a large score that is seconds of synchronous wasm,
   // so the corner spinner goes up (and paints) first — over the stale page,
   // which stays visible and dimmed rather than blanked.
-  _showFixLoading("Re-fitting the score…", { corner: true });
+  _showFixLoading(text, { corner: true });
   await _paintFrame();
   if (_fix !== f) return;
   f.relayouts = (f.relayouts || 0) + 1;
@@ -6805,9 +8097,11 @@ async function _onResize() {
   // Keep the shared derived cache describing the CURRENT resident layout.
   if (_derived) {
     _derived.dims = { w, h };
+    _derived.layoutKey = _layoutKey();
     _derived.pageCount = tk.getPageCount();
     _derived.svgCache.clear();
   }
+  f.pageSvgCache.clear();
   f.pageCount = tk.getPageCount();
   const g = f.groups[f.selGroupIx];
   _renderPage(g ? g.page : 1);
@@ -7586,6 +8880,10 @@ function _audPause() {
 function _audSeek(t) {
   const a = _fix?.aud;
   if (!a?.ready) return;
+  // A seek is a jump: the continuous view's "the playhead has left by the
+  // right edge" compares successive frames, and must not read a jump past the
+  // edge (a section picked while the view is held) as playback walking out.
+  if (_fix.cont) _fix.cont.prevPlayT = null;
   t = Math.min(Math.max(0, t), a.duration);
   if (a.stretch) {
     a.pos = t;
@@ -7658,6 +8956,13 @@ function _pagesHeld() {
  *  outside the current page's slice snaps to its first onset − preroll. */
 function _snapIntoPage() {
   const f = _fix;
+  if (f.cont && _contActive()) {
+    // Continuous: a play from outside the view starts at the view's left.
+    const v = f.stripWindow;
+    const at = _audPos();
+    if (v && !(at >= v.t0 - 0.05 && at < v.t1 - 0.05)) _audSeek(Math.max(0, v.t0));
+    return;
+  }
   const w = _pageTimeSlice();
   if (!w) return;
   const pos = _audPos();
@@ -7674,6 +8979,11 @@ function _audToggle() {
   else {
     if (_fix.playHeld) _scheduleRedraw();
     _fix.playHeld = false; // a play the user starts is not held
+    _fix.noteFollowHeld = false;
+    if (_fix.cont) {
+      _fix.cont.prevPlayT = null;
+      _fix.cont.glide = null;
+    }
     if (_pageOnly) _snapIntoPage();
     _audPlay();
   }
@@ -7798,6 +9108,7 @@ function _groupIxAtTime(t) {
 function _followPlayback() {
   const f = _fix;
   const t = _audPos();
+  if (f.cont && _contActive() && _contFollowFrame(t)) return;
   const ix = _groupIxAtTime(t);
   if (ix === -1) {
     _setSounding(false);
@@ -7833,7 +9144,7 @@ function _followPlayback() {
     _setSounding(false);
     return;
   }
-  if (ix !== f.selGroupIx) _select(ix, { seek: false });
+  if (ix !== f.selGroupIx) _select(ix, { seek: false, reveal: false });
   const g = f.groups[ix];
   let offEnd = Infinity;
   if (Array.isArray(scoreAlignment?.ref_offset)) {
@@ -10648,7 +11959,7 @@ function _onFixKeydown(e) {
         handled = false;
         break;
       }
-      _gotoPage(e.code === "Home" ? 1 : f.pageCount);
+      _gotoEdge(e.code === "End");
       break;
     case "Enter": {
       if (e.altKey) {
@@ -11134,6 +12445,51 @@ export function fixTestState() {
     page: f.page,
     pageCount: f.pageCount,
     pageGroupCount: _groupsOnPage(f.page).length,
+    viewMode: _viewMode,
+    noteFollow: _noteFollow,
+    noteFollowHeld: !!f.noteFollowHeld,
+    scoreGliding: !!f.scoreGlide,
+    cont: f.cont
+      ? {
+          t: f.cont.t,
+          pps: f.stripPps,
+          window: f.stripWindow ? { ...f.stripWindow } : null,
+          scale: f.cont.scale,
+          width: f.cont.vbW * f.cont.scale,
+          scoreScrollLeft: f.els.scoreScroll.scrollLeft,
+          padX: f.cont.padX,
+          anchorScoreX: f.cont.scale > 0 ? _contXAtTime(f.cont.t) * f.cont.scale : null,
+          measures: f.cont.measures.length,
+          culled: f.cont.culled,
+          bars: f.cont.bars.length,
+          gliding: !!(f.cont.anim || f.cont.glide),
+          spacing: _contSpacing,
+          secPerView: _contSecPerView,
+          lastStep: f.cont.lastStep ? { ...f.cont.lastStep } : null,
+          scrollTop: f.els.scoreScroll.scrollTop,
+          vGliding: !!f.cont.vAnim,
+          selY:
+            sel && sel.yTopU != null
+              ? { top: sel.yTopU * f.cont.scale, bottom: sel.yBotU * f.cont.scale }
+              : null,
+          column: f.cont.col
+            ? {
+                shown: f.cont.col.shown,
+                px: f.cont.col.px,
+                rows: f.cont.col.rows,
+                drawn: f.cont.col.drawn,
+                changes: f.cont.col.changes ?? 0,
+                key: f.cont.col.key,
+                signs: {
+                  clef: f.cont.col.sig.clef.reduce((n, l) => n + l.length, 0),
+                  key: f.cont.col.sig.key.reduce((n, l) => n + l.length, 0),
+                  meter: f.cont.col.sig.meter.reduce((n, l) => n + l.length, 0),
+                },
+              }
+            : null,
+        }
+      : null,
+    viewSwitches: f.viewSwitches ?? 0,
     selGroup: f.selGroupIx,
     selQ: sel?.q ?? null,
     selPage: sel?.page ?? null,
@@ -11240,7 +12596,7 @@ export function fixTestState() {
       : null,
     lanesError: f.lanesError,
     multiSel: [...f.multiSel].sort((a, b) => a - b),
-    pageTicks: _groupsOnPage(f.page).map((g) => {
+    pageTicks: _viewGroups().map((g) => {
       const t = _groupStripTime(g);
       return {
         ix: f.groups.indexOf(g),

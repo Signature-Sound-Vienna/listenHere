@@ -1,5 +1,18 @@
 # Listen Here! CHANGELOG.md
 
+### 0.161.0 -- Correction: the continuous score
+
+* A second view of the score, "Continuous" (Score, View; "By page" stays the default): the whole piece as one system that scrolls under the playhead, over a strip at one fixed time scale. Playback keeps the playhead at the middle; a playhead in the view's left half is waited for, and one outside the view is glided to.
+* A marker interaction or a wheel scroll over the strip during playback holds the view still, and playback stops at its right edge; the next play follows again. With Auto-page off the view never follows.
+* The transport's page arrows step one view less a bar, the page field takes a bar number, and Home and End go to the first and last bar. A, the marquee, and tick drags work on the ticks in view.
+* A column pinned at the pane's left shows each staff's label and bracket with the clef, key signature, and meter in force there.
+* "Stretch" sets how far the system is spread sideways (100–400 %); "Strip" sets the seconds across the strip, or matches the score's pace. The score is fitted to the pane's height, never drawn larger than a page would be; its zoom list starts there, at 100 %. All remembered. Score-less sessions stay on pages.
+* A wheel up-and-down over the score scrolls a score zoomed past its pane, wherever the keyboard focus is, and never moves the view in time; over the strip, or sideways, it moves the view.
+* "Keep notes in view" (Score, on by default, remembered), in both views: a zoomed score glides to the selected or sounding notes (the page view jumped before), in the continuous view the highest first. Off, the score stays where it was scrolled. A hand scroll during playback suspends it until the next play.
+* A section picked while the view is held, or with Auto-page off, goes there and plays on.
+* The overlay redraw reuses its connector lines and reads layout once per frame: with the one system mounted, following playback on Fledermaus went from 7 to 60 frames per second.
+* Testing: 42.44–42.47 and 43.91–43.96 new. Specs 42 and 43 pass on both browsers (142 each). Full suite, both browsers: 1,440 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
 ### 0.159.1 -- Firefox: no error page for a reload during loading
 
 * Firefox cancels the fetches still in flight when a navigation starts, and the alignment load's failure path answered that by sending the page to the landing page with "Could not fetch alignment data", cancelling the reload or navigation the user asked for. A load cut short because the page is being left no longer redirects; genuine failures still do.

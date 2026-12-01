@@ -1790,6 +1790,7 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     );
     // Selecting the page's last onset scrolls it into view.
     for (let k = 0; k < st.pageGroupCount - st.selGroup - 1; k++) await page.click('.fix-onset-next');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.scoreGliding); // a short glide
     const lastVisible = await page.evaluate(() => {
       const sc = (document.querySelector('.fix-score-scroll') as HTMLElement).getBoundingClientRect();
       const n = document.querySelector('.fix-score-svg .fix-note-sel')!.getBoundingClientRect();
@@ -2166,5 +2167,397 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     expect(await page.evaluate(() => (window as any).__workerUrls)).toEqual([
       expect.stringMatching(/^blob:/),
     ]);
+  });
+
+  // --- The continuous score (0.161.0; student usability feedback, item 8) ---
+
+  /** Switch the open session to the continuous view and wait for its drawn
+   *  screen (the one system mounted, its geometry read, its ticks painted). */
+  async function toContinuous(page: Page) {
+    await page.selectOption('#fix-view-mode', 'scroll');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return (f.cont?.measures ?? 0) > 0 && f.ticksOnPage > 0;
+    });
+  }
+
+  /** Type a bar into the bar field and wait for the view's glide to end. */
+  async function gotoBar(page: Page, bar: number) {
+    await page.fill('#fix-page-input', String(bar));
+    await page.press('#fix-page-input', 'Enter');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+  }
+
+  test('42.44 the continuous score: View lays the piece out as one system, one page to the page model, over a strip at a fixed scale with the anchor\'s note above its tick; measures away from the pane are not displayed; the page field is a bar field; switching back restores the pages; the view is remembered', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    let st = await fixState(page);
+    expect(st.viewMode).toBe('page');
+    expect(st.cont).toBeNull();
+    const pages = st.pageCount;
+    expect(pages).toBeGreaterThan(1);
+    await expect(page.locator('#fix-view-mode')).toHaveValue('page');
+    await expect(page.locator('.fix-cont-row')).toBeHidden();
+
+    await toContinuous(page);
+    st = await fixState(page);
+    expect(st.viewMode).toBe('scroll');
+    expect(st.relayouts).toBe(1);
+    expect(st.pageCount).toBe(1);
+    expect(st.page).toBe(1);
+    expect(st.pageGroupCount).toBe(st.groupCount); // every onset is on the one page
+    await expect(page.locator('.fix-cont-row')).toBeVisible();
+    const dom = await page.evaluate(() => {
+      const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+      const measures = [...document.querySelectorAll('.fix-score-svg g.measure')] as HTMLElement[];
+      return {
+        cont: document.querySelector('.fix-score')!.classList.contains('fix-score-cont'),
+        systems: document.querySelectorAll('.fix-score-svg g.system').length,
+        measures: measures.length,
+        hidden: measures.filter((m) => m.style.display === 'none').length,
+        scrollW: sc.scrollWidth,
+        clientW: sc.clientWidth,
+        overflowX: getComputedStyle(sc).overflowX,
+        stripW: (document.querySelector('.fix-strip-ws') as HTMLElement).clientWidth,
+      };
+    });
+    expect(dom.cont).toBe(true);
+    expect(dom.systems).toBe(1);
+    expect(dom.measures).toBe(st.cont.measures);
+    expect(st.cont.bars).toBe(dom.measures);
+    // The one system is many panes wide, and most of it is not displayed.
+    expect(st.cont.width).toBeGreaterThan(dom.clientW * 5);
+    expect(dom.scrollW).toBeGreaterThan(st.cont.width);
+    expect(dom.overflowX).toBe('hidden'); // sideways, only the view moves it
+    expect(st.cont.culled).toBe(dom.hidden);
+    expect(st.cont.culled).toBeGreaterThan(dom.measures / 2);
+    // A fixed scale: the window is the strip's width at pps, wherever it is.
+    expect((st.cont.window.t1 - st.cont.window.t0) * st.cont.pps).toBeCloseTo(dom.stripW, 0);
+    // The ticks drawn are the window's, not the piece's.
+    expect(st.ticksOnPage).toBeGreaterThan(0);
+    expect(st.ticksOnPage).toBeLessThan(st.groupCount / 4);
+    // The anchor's place in the score stands above the anchor's tick.
+    const anchor = () =>
+      page.evaluate(() => {
+        const c = (window as any)._listenTest.fix.cont;
+        const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+        const strip = document.querySelector('.fix-strip') as HTMLElement;
+        const tickX = strip.getBoundingClientRect().left + (c.t - c.window.t0) * c.pps;
+        const noteX = sc.getBoundingClientRect().left + c.padX + c.anchorScoreX - sc.scrollLeft;
+        return noteX - tickX;
+      });
+    expect(Math.abs(await anchor())).toBeLessThan(1.5);
+    // The page field is a bar field, by the score's own measure numbers.
+    await expect(page.locator('.fix-page-prefix')).toHaveText('Bar ');
+    const lastBar = (await page.locator('.fix-page-total').textContent())!.replace(/\D/g, '');
+    await gotoBar(page, 30);
+    await expect(page.locator('#fix-page-input')).toHaveValue('30');
+    st = await fixState(page);
+    expect(st.selT).toBeGreaterThanOrEqual(st.cont.window.t0);
+    expect(st.selT).toBeLessThan(st.cont.window.t0 + (st.cont.window.t1 - st.cont.window.t0) / 3);
+    expect(Math.abs(await anchor())).toBeLessThan(1.5); // and still, mid-piece
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+    await expect(page.locator('#fix-page-input')).toHaveValue(lastBar);
+
+    // Back to pages: the page model, the page field, and every measure return.
+    await page.selectOption('#fix-view-mode', 'page');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return f.cont === null && f.pageCount > 1 && f.ticksOnPage > 0;
+    });
+    st = await fixState(page);
+    expect(st.pageCount).toBe(pages);
+    expect(st.relayouts).toBe(2);
+    await expect(page.locator('.fix-page-prefix')).toHaveText('Page ');
+    await expect(page.locator('.fix-cont-row')).toBeHidden();
+    expect(
+      await page.evaluate(() => ({
+        cont: document.querySelector('.fix-score')!.classList.contains('fix-score-cont'),
+        systems: document.querySelectorAll('.fix-score-svg g.system').length,
+        pad: (document.querySelector('.fix-score-svg') as HTMLElement).style.padding,
+      })),
+    ).toEqual({ cont: false, systems: 1, pad: '' });
+
+    // Remembered: a reload opens the correction screen on the continuous score.
+    await toContinuous(page);
+    await page.reload();
+    await page.waitForFunction(() => ((window as any)._listenTest?.loadGeneration ?? 0) > 0);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    await page.waitForFunction(() => ((window as any)._listenTest.fix.cont?.measures ?? 0) > 0);
+    st = await fixState(page);
+    expect(st.viewMode).toBe('scroll');
+    expect(st.pageCount).toBe(1);
+    expect(st.relayouts).toBe(0); // laid out as one system from the start
+    await expect(page.locator('#fix-view-mode')).toHaveValue('scroll');
+  });
+
+  test('42.45 the continuous score\'s sticky column: once the system\'s own left edge is gone, the brace and each staff\'s clef, key signature, and meter in force stand pinned at the pane\'s left; they follow the score\'s changes, a key\'s cancelling naturals are left out, a change clef is drawn full size, no connector starts under the column, and the page view has none', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    await toContinuous(page);
+    let col = (await fixState(page)).cont.column;
+    expect(col.rows).toBe(2);
+    expect(col.signs.clef).toBeGreaterThan(2); // the piece changes clef
+    expect(col.signs.key).toBeGreaterThan(2); // and key
+    // At the start the system's own labels are in the pane: no column.
+    expect(col.shown).toBe(false);
+    await expect(page.locator('.fix-score-labels')).toBeHidden();
+
+    const read = () =>
+      page.evaluate(() => {
+        const host = document.querySelector('.fix-score-labels') as HTMLElement;
+        const uses = (sel: string) =>
+          [...host.querySelectorAll(sel)].map((g) =>
+            [...g.querySelectorAll('use')].map((u) => ({
+              href: u.getAttribute('href') || u.getAttribute('xlink:href') || '',
+              scale: (/scale\(([^)]*)\)/.exec(u.getAttribute('transform') || '') || [])[1] ?? null,
+            })),
+          );
+        const pane = (document.querySelector('.fix-score') as HTMLElement).getBoundingClientRect();
+        const root = (document.querySelector('#fix-mode') as HTMLElement).getBoundingClientRect();
+        return {
+          col: (window as any)._listenTest.fix.cont.column,
+          hidden: host.hidden,
+          width: host.getBoundingClientRect().width,
+          ids: host.querySelectorAll('[id]').length,
+          braces: host.querySelectorAll('g.grpSym').length,
+          clefs: uses('.fix-labels-state g.clef'),
+          keys: uses('.fix-labels-state g.keySig'),
+          meters: host.querySelectorAll('.fix-labels-state g.meterSig').length,
+          // Where each connector leaves the score, against the column's edge.
+          connLeftOfColumn: [...document.querySelectorAll('.fix-connectors polyline')].filter((p) => {
+            const x = Number((p.getAttribute('points') || '').split(/[ ,]/)[0]);
+            return root.left + x < pane.left + host.getBoundingClientRect().width - 2;
+          }).length,
+          connectors: document.querySelectorAll('.fix-connectors polyline').length,
+        };
+      });
+
+    // Walk the piece, a bar field jump at a time, and collect what the column shows.
+    const bars = (await fixState(page)).cont.bars;
+    const seen: Awaited<ReturnType<typeof read>>[] = [];
+    for (let bar = 3; bar < bars - 2; bar += 4) {
+      await gotoBar(page, bar);
+      await page.waitForFunction(() => (window as any)._listenTest.fix.ticksOnPage > 0);
+      seen.push(await read());
+    }
+    for (const s of seen) {
+      expect(s.col.shown).toBe(true);
+      expect(s.hidden).toBe(false);
+      expect(Math.abs(s.width - s.col.px)).toBeLessThanOrEqual(1); // its own 1 px rule
+      expect(s.ids).toBe(0); // clones carry no ids: the originals stay findable
+      expect(s.braces).toBe(1);
+      expect(s.clefs).toHaveLength(2); // a clef per staff, always
+      expect(s.meters).toBe(2);
+      expect(s.connectors).toBeGreaterThan(0);
+      expect(s.connLeftOfColumn).toBe(0);
+      // Every clef full size, whatever size the score drew the change at.
+      expect(new Set(s.clefs.map((c) => c[0].scale)).size).toBe(1);
+      expect(s.clefs[0][0].scale).toBe(seen[0].clefs[0][0].scale);
+      // No cancelling natural, and a key signature only where there is one.
+      for (const k of s.keys) {
+        expect(k.length).toBeGreaterThan(0);
+        expect(k.some((u) => /^#E261/.test(u.href))).toBe(false);
+      }
+      expect(s.col.drawn).toBe(s.clefs.length + s.keys.length + s.meters);
+    }
+    // The signs followed the piece: more than one state, key signatures that
+    // come and go, and a lower staff whose clef changes.
+    expect(new Set(seen.map((s) => s.col.key)).size).toBeGreaterThan(2);
+    expect(new Set(seen.map((s) => s.keys.length))).toEqual(new Set([0, 2]));
+    expect(new Set(seen.map((s) => s.clefs[1][0].href.slice(0, 5))).size).toBeGreaterThan(1);
+
+    // The page view has no column.
+    await page.selectOption('#fix-view-mode', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont === null);
+    await expect(page.locator('.fix-score-labels')).toBeHidden();
+    expect(await page.locator('.fix-score-labels *').count()).toBe(0);
+  });
+
+  test('42.46 the continuous score\'s scales: Stretch lays the system out wider or tighter and keeps the place; Strip sets the seconds across the strip, or matches the score\'s pace; the zoom scales the score from a fit to the pane\'s height that is capped; a pane resize lays nothing out again; all three are remembered', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    await toContinuous(page);
+    await gotoBar(page, 30);
+    let st = await fixState(page);
+    const base = st.cont;
+    expect(base.spacing).toBe(0.75);
+    expect(base.secPerView).toBeNull();
+    await expect(page.locator('#fix-cont-spacing')).toHaveValue('0.75');
+    await expect(page.locator('#fix-cont-zoom')).toHaveValue('match');
+    // Fit to height, capped at the page view's own largest (1 px per unit):
+    // two staves do not fill the pane.
+    const paneH = await page.evaluate(
+      () => (document.querySelector('.fix-score-scroll') as HTMLElement).clientHeight,
+    );
+    const svgH = () =>
+      page.evaluate(
+        () => (document.querySelector('.fix-score-svg svg') as SVGElement).getBoundingClientRect().height,
+      );
+    expect(base.scale).toBe(1);
+    expect(await svgH()).toBeLessThan(paneH * 0.8);
+
+    // Stretch: a tighter layout is narrower, a relayout, the place kept.
+    const relayouts = st.relayouts;
+    await page.selectOption('#fix-cont-spacing', '0.25');
+    await page.waitForFunction(
+      (w) => {
+        const c = (window as any)._listenTest.fix.cont;
+        return c && c.measures > 0 && c.width < w - 1;
+      },
+      base.width,
+    );
+    st = await fixState(page);
+    expect(st.relayouts).toBe(relayouts + 1);
+    expect(st.cont.spacing).toBe(0.25);
+    expect(st.cont.width).toBeLessThan(base.width * 0.6);
+    expect(st.cont.t).toBeCloseTo(base.t, 3);
+    // "Match score": the strip's scale follows the score's pace.
+    expect(st.cont.pps).toBeLessThan(base.pps * 0.6);
+
+    // Strip: seconds across, at once and without a relayout.
+    await page.selectOption('#fix-cont-zoom', '5');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.secPerView === 5);
+    st = await fixState(page);
+    expect(st.cont.window.t1 - st.cont.window.t0).toBeCloseTo(5, 1);
+    expect(st.cont.t).toBeCloseTo(base.t, 3);
+    expect(st.relayouts).toBe(relayouts + 1);
+
+    // Zoom: a percentage of the (capped) fit; the strip's seconds stay as set.
+    await page.selectOption('#fix-score-zoom', '150');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.scale > 1.4);
+    st = await fixState(page);
+    expect(st.cont.scale).toBeCloseTo(1.5, 5);
+    expect(st.cont.window.t1 - st.cont.window.t0).toBeCloseTo(5, 1);
+    expect(st.relayouts).toBe(relayouts + 1);
+
+    // A narrower pane: one system at any width, so no relayout; the strip
+    // still shows its 5 s.
+    const vp = page.viewportSize()!;
+    await page.setViewportSize({ width: vp.width - 200, height: vp.height });
+    await page.waitForFunction((r) => (window as any)._listenTest.fix.refits > r, st.refits);
+    st = await fixState(page);
+    expect(st.relayouts).toBe(relayouts + 1);
+    expect(st.cont.window.t1 - st.cont.window.t0).toBeCloseTo(5, 1);
+    expect(st.cont.t).toBeCloseTo(base.t, 3);
+
+    // Remembered.
+    const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('listenHere_fixPrefs')!));
+    expect(prefs).toMatchObject({ viewMode: 'scroll', contSpacing: 0.25, contSecPerView: 5 });
+  });
+
+  test('42.47 the continuous score\'s zoom and wheel: the zoom list starts at 100 % (no fit, no fill, nothing below) and − stops there, while the page view keeps its own list and its fit; a wheel up-and-down over the score never travels in time: unzoomed nothing moves, zoomed the score scrolls by the wheel\'s pixels wherever the keyboard focus is, over the sticky column too; sideways it still moves the view', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    const zoomList = () =>
+      page.evaluate(() =>
+        [...(document.getElementById('fix-score-zoom') as HTMLSelectElement).options]
+          .filter((o) => !o.hidden && !o.disabled)
+          .map((o) => o.value),
+      );
+    const whole = ['fit', 'width', '75', '100', '125', '150', '200', '300'];
+    expect(await zoomList()).toEqual(whole);
+    await toContinuous(page);
+    expect(await zoomList()).toEqual(['100', '125', '150', '200', '300']);
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('100');
+    let st = await fixState(page);
+    expect(st.scoreZoom).toEqual({ mode: 'fit', pct: 100 }); // the fit IS the 100 %
+    expect(st.cont.scale).toBe(1);
+    // + and − step it; − stops at 100 %.
+    await page.keyboard.press('Equal');
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('125');
+    expect((await fixState(page)).cont.scale).toBeCloseTo(1.25, 5);
+    await page.keyboard.press('Minus');
+    await page.keyboard.press('Minus');
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('100');
+    st = await fixState(page);
+    expect(st.scoreZoom).toEqual({ mode: 'fit', pct: 100 });
+    expect(st.cont.scale).toBe(1);
+
+    // The wheel, up-and-down over the score. Unzoomed there is nothing to
+    // scroll, and the view does not travel for it either.
+    await gotoBar(page, 30);
+    const score = (await page.locator('.fix-score').boundingBox())!;
+    const over = { x: score.x + score.width * 0.6, y: score.y + score.height / 2 };
+    await page.mouse.move(over.x, over.y);
+    st = await fixState(page);
+    const at = st.cont.t;
+    await page.mouse.wheel(0, 200);
+    await page.waitForTimeout(150);
+    st = await fixState(page);
+    expect(st.cont.t).toBe(at);
+    expect(st.cont.scrollTop).toBe(0);
+    // Zoomed past the pane: the score scrolls by the wheel's own pixels.
+    await page.selectOption('#fix-score-zoom', '300');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.scale > 2.9);
+    const max = await page.evaluate(() => {
+      const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+      return sc.scrollHeight - sc.clientHeight;
+    });
+    expect(max).toBeGreaterThan(250);
+    const top = () =>
+      page.evaluate(() => (document.querySelector('.fix-score-scroll') as HTMLElement).scrollTop);
+    const scrolledTo = (y: number) =>
+      page.waitForFunction(
+        (y) => Math.abs((document.querySelector('.fix-score-scroll') as HTMLElement).scrollTop - y) < 1.5,
+        y,
+      );
+    await page.mouse.wheel(0, -2000);
+    await scrolledTo(0);
+    await page.mouse.wheel(0, 120);
+    await scrolledTo(120);
+    // Wherever the keyboard focus is.
+    await page.focus('#fix-page-input');
+    await page.mouse.wheel(0, 60);
+    await scrolledTo(180);
+    await expect(page.locator('#fix-page-input')).toHaveValue('30');
+    await page.focus('#fix-score-zoom');
+    await page.mouse.wheel(0, -40);
+    await scrolledTo(140);
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('300');
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    // Over the sticky column, which does not scroll itself.
+    await expect(page.locator('.fix-score-labels')).toBeVisible();
+    await page.mouse.move(score.x + 12, over.y);
+    await page.mouse.wheel(0, -80);
+    await scrolledTo(60);
+    await page.mouse.wheel(0, 5000); // and no further than the score's own end
+    await scrolledTo(max);
+    st = await fixState(page);
+    expect(st.cont.t).toBe(at); // none of it moved the view
+    expect(st.cont.scrollTop).toBeCloseTo(await top(), 0);
+    // Sideways it is still the view's travel.
+    await page.mouse.move(over.x, over.y);
+    await page.mouse.wheel(180, 0);
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.cont.t > t, at);
+    st = await fixState(page);
+    expect(st.cont.t - at).toBeCloseTo(180 / st.cont.pps, 2);
+    expect(Math.abs((await top()) - max)).toBeLessThan(1.5);
+
+    // Back at 100 % the stored zoom is the fit, so the page view opens fitted,
+    // with its whole list.
+    await page.selectOption('#fix-score-zoom', '100');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.scoreZoom.mode === 'fit');
+    await page.selectOption('#fix-view-mode', 'page');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return f.cont === null && f.pageCount > 1 && f.ticksOnPage > 0;
+    });
+    expect(await zoomList()).toEqual(whole);
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('fit');
   });
 });

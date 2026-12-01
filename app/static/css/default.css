@@ -7870,6 +7870,37 @@ body.fix-mode-open #transport .fix-only {
 .fix-score-zoomed .fix-score-svg {
   margin: 0 auto;
 }
+/* The continuous score: one system far wider than the pane. Sideways it is
+   moved by the view alone (the wheel is taken, the bar hidden), so the score
+   and the strip can never be scrolled apart; a zoom taller than the pane
+   scrolls up and down as any page does. */
+.fix-score-cont .fix-score-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.fix-cont-row[hidden] {
+  display: none;
+}
+/* The continuous score's sticky column: the staff labels and brackets, and
+   each staff's clef, key, and meter in force, pinned at the pane's left while
+   the one system passes under it. The paper's own colour, all but opaque. */
+.fix-score-labels {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  overflow: hidden;
+  background: rgba(251, 250, 246, 0.96);
+  border-right: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.1);
+}
+.fix-score-labels[hidden] {
+  display: none;
+}
+.fix-score-labels svg {
+  display: block;
+}
 .fix-score-svg,
 .fix-score-svg svg {
   width: 100%;

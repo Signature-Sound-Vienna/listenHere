@@ -24,37 +24,48 @@
 //
 // ZERO imports, by rule (see ENGINE-WANTS.md).
 
-export const LANGUAGES = ["en", "de"];
+/**
+ * The SOURCE language (user, 2026-11-30: English is the single source; German is
+ * a translation like any other). Every chain of fallbacks ends here.
+ */
 export const FALLBACK_LANGUAGE = "en";
 
 /**
- * The UI catalogue. Keys are dotted and stable; values are per language.
+ * Where a DRAFT translation sits in a language map: `{"de~draft": "…"}` beside, or
+ * instead of, a reviewed `{"de": "…"}`. Drafts are read only when the page runs
+ * with `?i18nDrafts=1` (setDrafts), so one compiled file serves staff and
+ * visitors alike. tools/prep_exhibit_i18n.py writes the same suffix.
+ */
+export const DRAFT_SUFFIX = "~draft";
+
+/**
+ * The UI catalogue: the ENGLISH, keyed. Keys are dotted and stable.
  *
- * German is deliberately absent for now rather than machine-guessed: translation
- * is in-house editorial work already under way, and a placeholder that looks like
- * a translation is worse than a visible gap. `t()` falls back to English and, in
- * debug mode, says which key was missing.
+ * No other language lives here any more (step M3, 2026-11-30). Translations are
+ * kept in hand-editable sheets (`content/i18n/<lang>/ui.md`), compiled by
+ * tools/prep_exhibit_i18n.py into `data/i18n/ui.js`, and merged in before the first paint by
+ * registerTranslations (i18n.js) — so every translation has exactly one home, and the
+ * developer adding a string writes the English and its rule here, together. If
+ * the translations are absent, the English still works.
  */
 const CATALOGUE = {
   "app.title": { en: "Same Procedure…?" },
   // The attract band (attract.js): the first SHARED surface allowed to carry
   // text — it exists only while nobody is at the table, so the two-readers
-  // tension of the middle band (plan §6.3) does not arise; each copy shows every
-  // language the string has, German first. The title stays English by design
-  // (user, 2026-09-07). German for intro and tap line: in-house translation.
-  "attract.eyebrow": { de: "Die Wiener Neujahrskonzerte", en: "Vienna's New Year's Concerts" },
+  // tension of the middle band (plan §6.3) does not arise. Each copy shows ONE
+  // language, its reader's (user, 2026-09-08). The title stays English by design
+  // (user, 2026-09-07).
+  "attract.eyebrow": { en: "Vienna's New Year's Concerts" },
   "attract.title": { en: "Same Procedure as Every Year?" },
   "attract.intro": {
-    de: "Jedes Jahr am Neujahrstag spielen die Wiener Philharmoniker Stücke aus dem Strauss-Repertoire für ein Millionenpublikum in aller Welt – und nie zweimal gleich. Hören Sie sich an dieser Station durch die Aufnahmen, Note für Note aneinander ausgerichtet. Wechseln Sie mitten in der Phrase zwischen ihnen und entdecken Sie die Unterschiede!",
     en: "Every New Year's Day the Wiener Philharmoniker perform pieces from the Strauss repertoire to an audience of millions around the world, and never the same way twice. Use this exhibit to listen your way through the recordings, lined up note-for-note. Switch between them mid-phrase to explore the differences!",
   },
   // The room is already listening — the loop plays — so the tap BEGINS, it does not
   // start the listening (user, 2026-09-08).
   // Not "a recording": under the strap the intended tap is a medallion, and the
   // band itself takes the first tap anyway — any tap begins (user, 2026-09-08).
-  "attract.tap": { de: "Tippen Sie, um loszulegen", en: "Tap to get started" },
+  "attract.tap": { en: "Tap to get started" },
   "attract.fwf": {
-    de: "Dieses Wissenschaftskommunikationsprojekt wurde durch den Wissenschaftsfond FWF finanziert: https://doi.org/10.55776/SCP1556025",
     en: "A science communication project funded by the Austrian Science Fund (FWF): https://doi.org/10.55776/SCP1556025",
   },
   "listen.nowPlaying": { en: "Now playing" },
@@ -221,10 +232,8 @@ const CATALOGUE = {
   // "Did you know?" (dyk.js) — the museum's authored text about six concerts
   // and six conductors, in the reader's own register. Only the chrome is here;
   // the text itself, and each year's hook, are Chanda's, and arrive as content
-  // from data/dyk.json (content/dyk/). German for the heading now, because the
-  // heading is OURS — her text is English until the in-house translation lands,
-  // and falls back like the attract band's title.
-  "dyk.heading": { de: "Wussten Sie schon?", en: "Did you know?" },
+  // from data/dyk.json (content/dyk/).
+  "dyk.heading": { en: "Did you know?" },
   // Inside the placeholder frame that stands in for a picture the exhibit may
   // not yet show (licence unresolved — content/dyk/README.md).
   "dyk.imagePending": { en: "Picture to come" },
@@ -235,11 +244,10 @@ const CATALOGUE = {
   // a "made with AI" line under every caption).
   "dyk.aiImages": {
     en: "Images showing {sigil} were generated using AI (Google Gemini).",
-    de: "Bilder mit {sigil} wurden mit KI erzeugt (Google Gemini).",
   },
   // A real picture in the story opens big on a tap (dyk.js openLightbox).
-  "dyk.enlarge": { de: "Bild vergrößern", en: "Show the picture bigger" },
-  "dyk.closeImage": { de: "Bild schließen", en: "Close the picture" },
+  "dyk.enlarge": { en: "Show the picture bigger" },
+  "dyk.closeImage": { en: "Close the picture" },
   // THE PORTRAIT CREDIT (0.68.0). The Gen-AI portraits are gone — image models
   // will no longer render living public figures — and freely-licensed photographs
   // replaced them. That swapped one obligation for another: the AI batch had to be
@@ -253,25 +261,21 @@ const CATALOGUE = {
   // image is the stronger reading of the licence anyway.
   "about.portraitsPhoto": {
     en: "The conductor portraits are photographs from Wikimedia Commons.",
-    de: "Die Dirigentenporträts sind Fotografien von Wikimedia Commons.",
   },
   "about.portraitCredit": {
     en: "Photo: {artist} ({licence}).",
-    de: "Foto: {artist} ({licence}).",
   },
   // THE ILLUSTRATED SET (2026-11-27, tools/portrait_restyle/): the medallions are
   // now AI-generated illustrations made from those photographs, so the AI batch's
   // obligation is BACK and the photo's stays: DISCLOSE the generation, and still
   // ATTRIBUTE the photograph, since a CC BY / BY-SA credit travels with its
   // derivatives. The photo strings above stay for the photo set kept in
-  // portraits/photo/. German drafted here for Chanda to check.
+  // portraits/photo/.
   "about.portraitsIllustrated": {
     en: "The conductor portraits are illustrations generated by an AI model from photographs on Wikimedia Commons.",
-    de: "Die Dirigentenporträts sind von einem KI-Modell erzeugte Illustrationen nach Fotografien von Wikimedia Commons.",
   },
   "about.portraitCreditAfter": {
     en: "After a photo by {artist} ({licence}).",
-    de: "Nach einem Foto von {artist} ({licence}).",
   },
   // THE TOUR (roadmap 27; tour-steps.js, ../js/tour/tour.js). English only for
   // now, like every other new string: German is Chanda's. A `.kids` twin is
@@ -344,24 +348,126 @@ function _warnOnce(what) {
   console.warn("strings: " + what);
 }
 
+// --- the language registry (step M1) ----------------------------------------
+//
+// content/i18n/languages.json, compiled to data/i18n/languages.js by the prep tool
+// and handed in by i18n.js before the first paint: the ONLY list of languages. Until it
+// arrives, or if it never does, the registry knows the source language alone —
+// which is what the exhibit can always show.
+
+let _languages = {
+  [FALLBACK_LANGUAGE]: { endonym: "English", locale: "en-GB", dir: "ltr", fallback: [], status: "published" },
+};
+
+/** Install the registry (languages.json's content: `{source, languages}`). */
+export function registerLanguages(registry) {
+  const langs = registry?.languages;
+  if (!langs || typeof langs !== "object" || !langs[FALLBACK_LANGUAGE]) {
+    _warnOnce("language registry ignored: it lacks the source language");
+    return;
+  }
+  _languages = langs;
+}
+
+/** Every registered language code, in the registry's order. */
+export function languageCodes() {
+  return Object.keys(_languages);
+}
+
+/** A language's registry entry (endonym, locale, dir, fallback, status, …), or null. */
+export function languageInfo(code) {
+  return _languages[code] ?? null;
+}
+
+/** The `lang` and `dir` an element in `code` carries (step M0). */
+export function langAttrs(code) {
+  return { lang: code, dir: _languages[code]?.dir === "rtl" ? "rtl" : "ltr" };
+}
+
+/** The Intl locale for `code`: the registry's, else the code itself. */
+export function localeFor(code) {
+  return _languages[code]?.locale ?? code ?? _languages[FALLBACK_LANGUAGE].locale;
+}
+
+// --- translations and drafts (step M3) --------------------------------------
+
+let _drafts = false;
+/** Show `draft` translations (`?i18nDrafts=1`, staff only). */
+export function setDrafts(on) {
+  _drafts = !!on;
+}
+
 /**
- * A UI string in `lang`, falling back to English, then to the key itself.
+ * Merge the compiled translations (data/i18n/ui.js's `strings`: key → {lang
+ * or lang~draft: text}) into the catalogue. The English is never overwritten, and
+ * a key the catalogue no longer has is skipped (the prep tool reports it as
+ * orphaned).
+ */
+export function registerTranslations(strings) {
+  for (const [key, texts] of Object.entries(strings || {})) {
+    const entry = CATALOGUE[key];
+    if (!entry) {
+      _warnOnce(`translation for unknown key "${key}" ignored`);
+      continue;
+    }
+    for (const [tag, text] of Object.entries(texts)) {
+      if (tag === FALLBACK_LANGUAGE || typeof text !== "string") continue;
+      entry[tag] = text;
+    }
+  }
+}
+
+/** The languages to try for `lang`, in order: itself, its registry fallbacks, the source. */
+function _chain(lang) {
+  const out = [lang, ...(_languages[lang]?.fallback ?? []), FALLBACK_LANGUAGE];
+  return out.filter((c, i) => c && out.indexOf(c) === i);
+}
+
+/**
+ * The best text in a language map for `lang`, and the language it is in.
+ * Per language in the chain: the reviewed text, then (staff only) the draft.
+ */
+function _pick(map, lang) {
+  for (const code of _chain(lang)) {
+    if (map[code] != null) return { text: map[code], language: code };
+    if (_drafts && map[code + DRAFT_SUFFIX] != null) return { text: map[code + DRAFT_SUFFIX], language: code };
+  }
+  return null;
+}
+
+/**
+ * A UI string in `lang`, falling back along the registry's chain to English,
+ * then to the key itself.
  *
  * Returning the key rather than an empty string is deliberate: a missing string
- * should be visible in testing, not silently blank on a museum wall.
+ * should be visible in testing, not silently blank on a museum wall. A fallback
+ * is reported in debug mode (user, 2026-11-30: a partly translated language is a
+ * bug to notice, not to smooth over).
  *
  * @param {string} key   a CATALOGUE key
  * @param {string} lang  BCP-47-ish short code, e.g. "de"
  */
 export function t(key, lang = FALLBACK_LANGUAGE) {
+  return translate(key, lang).text;
+}
+
+/**
+ * `t()`, plus the language the text is actually in — for an element's `lang`, so
+ * a line that fell back to English in a German half is not announced as German
+ * (design §3.5; the attract band's English-by-design title is the first case).
+ *
+ * @returns {{text: string, language: string}}
+ */
+export function translate(key, lang = FALLBACK_LANGUAGE) {
   const entry = CATALOGUE[key];
   if (!entry) {
     _warnOnce(`no such key "${key}"`);
-    return key;
+    return { text: key, language: FALLBACK_LANGUAGE };
   }
-  if (entry[lang] != null) return entry[lang];
-  _warnOnce(`key "${key}" has no "${lang}" translation`);
-  return entry[FALLBACK_LANGUAGE] ?? key;
+  const hit = _pick(entry, lang);
+  if (!hit) return { text: key, language: FALLBACK_LANGUAGE };
+  if (hit.language !== lang) _warnOnce(`key "${key}" has no "${lang}" translation`);
+  return hit;
 }
 
 /** Whether the catalogue has `key` at all — for optional variants (the tour's `.kids` twins). */
@@ -426,22 +532,33 @@ export function resolveText(value, { language = FALLBACK_LANGUAGE } = {}) {
   if (value == null) return "";
   if (typeof value === "string") return value;
   if (typeof value !== "object") return String(value);
-  if (value[language] != null) return value[language];
-  if (value[FALLBACK_LANGUAGE] != null) {
-    _warnOnce(`authored text has no "${language}" version`);
-    return value[FALLBACK_LANGUAGE];
+  const hit = _pick(value, language);
+  if (hit) {
+    if (hit.language !== language) _warnOnce(`authored text has no "${language}" version`);
+    return hit.text;
   }
-  // Any language beats nothing on a wall in a museum.
-  const first = Object.values(value).find((v) => typeof v === "string" && v);
-  return first ?? "";
+  // Any language beats nothing on a wall in a museum — but never a draft a
+  // visitor is not meant to see.
+  const first = Object.entries(value).find(
+    ([tag, v]) => typeof v === "string" && v && (_drafts || !tag.endsWith(DRAFT_SUFFIX)),
+  );
+  return first ? first[1] : "";
 }
 
-/** Every key in the catalogue — used by a completeness check once German lands. */
+/** Every key in the catalogue. */
 export function catalogueKeys() {
   return Object.keys(CATALOGUE);
 }
 
-/** Keys with no translation for `lang`. The i18n to-do list, computed not guessed. */
+/**
+ * The catalogue's English, key → text: what tools/prep_exhibit_i18n.py checks
+ * the sheets against (it imports this module through node — hence zero imports).
+ */
+export function catalogueSource() {
+  return Object.fromEntries(Object.entries(CATALOGUE).map(([k, v]) => [k, v[FALLBACK_LANGUAGE]]));
+}
+
+/** Keys with no reviewed translation for `lang`. Computed, not guessed. */
 export function missingFor(lang) {
   return Object.keys(CATALOGUE).filter((k) => CATALOGUE[k][lang] == null);
 }

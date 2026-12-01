@@ -62,7 +62,7 @@
 //
 // OFF unless configured: with attractAfterIdleMs 0 main.js never creates this.
 
-import { t } from "./strings.js";
+import { langAttrs, t, translate } from "./strings.js";
 
 const RESUME_KEY = "lh-exhibit-attract-resume";
 // Where in the silence each window reloads (attractReload): the leader at the
@@ -289,17 +289,22 @@ export function createAttractLoop({
     const rot = Number(config.rotations?.[i]) || 0;
     if (rot) c.style.transform = `rotate(${rot}deg)`;
     const lang = viewports[i]?.language ?? language;
+    // The copy carries its reader's language (i18n step M0); each line carries
+    // the language its text is actually in (say), which differs where a string
+    // falls back to English — the title, by design.
+    const { lang: copyLang, dir } = langAttrs(lang);
+    c.lang = copyLang;
+    c.dir = dir;
     // The eyebrow names the series; the title is the question (user, 2026-09-08).
     // ONE language per copy — this reader's (config.languages[i]; user, 2026-09-08).
     // A string without a German text falls back to English (strings.js), which is
     // how the title stays English by design.
     const eyebrow = document.createElement("p");
     eyebrow.className = "ab-eyebrow";
-    eyebrow.lang = lang;
-    eyebrow.textContent = t("attract.eyebrow", lang);
+    say(eyebrow, "attract.eyebrow", lang);
     const title = document.createElement("h1");
     title.className = "ab-title";
-    title.textContent = t("attract.title", lang);
+    say(title, "attract.title", lang);
     c.append(eyebrow, title);
     c.appendChild(line("attract.intro", "ab-intro", lang));
     const logos = document.createElement("div");
@@ -327,8 +332,7 @@ export function createAttractLoop({
       '<circle class="ab-tap-ring" cx="10.5" cy="5.5" r="4.5"/>';
     tap.appendChild(glyph);
     const words = document.createElement("span");
-    words.lang = lang;
-    words.textContent = t("attract.tap", lang);
+    say(words, "attract.tap", lang);
     tap.appendChild(words);
     c.appendChild(tap);
     return c;
@@ -339,10 +343,16 @@ export function createAttractLoop({
     const p = document.createElement("div");
     p.className = className;
     const para = document.createElement("p");
-    para.lang = lang;
-    para.textContent = t(key, lang);
+    say(para, key, lang);
     p.appendChild(para);
     return p;
+  }
+
+  /** Fill `el` with a string, tagged with the language it is actually in. */
+  function say(el, key, lang) {
+    const { text, language: used } = translate(key, lang);
+    el.textContent = text;
+    el.lang = used;
   }
 
   function layout() {

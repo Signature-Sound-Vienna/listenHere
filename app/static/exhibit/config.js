@@ -180,7 +180,12 @@ const DEFAULTS = {
   // Audience and language are resolved PER VIEWPORT, never swapped globally, so
   // these are only the starting values for each half (plan §5.3).
   audiences: ["adults", "adults"],
+  // Codes from the language registry (content/i18n/languages.json).
   languages: ["en", "en"],
+  // STAFF ONLY: show the unreviewed (draft) translations as well as the
+  // reviewed ones (i18n design §3.4; scope (b), user 2026-11-30). Off, a draft
+  // is invisible and the text falls back to English, as for visitors.
+  i18nDrafts: false,
   // Feedback item 4 (2026-08-24): offer an "All" position on the audience
   // switch that UNIONS every audience's annotations, each chip marked with the
   // audience it targets (annotation-list.js). Opt-in, current three-way switch

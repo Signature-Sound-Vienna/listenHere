@@ -35,7 +35,7 @@
 // iPad geometry. The split layout's chooser is instead the paging decade
 // timeline (timeline.js, spec 62), and its card drag-scrolls (drag-scroll.js).
 
-import { portraitAbout, resolveText, t } from "./strings.js";
+import { localeFor, portraitAbout, resolveText, t } from "./strings.js";
 import { acknowledgeThen, initials } from "./middle-band.js";
 import { createDyk } from "./dyk.js";
 import { createExplorerShell, pulseShellHint, removeShell } from "./explorer-shell.js";
@@ -486,11 +486,14 @@ function fitProgramme(ol) {
   }
 }
 
-/** "1 January 1987" / "1. Jänner 1987" — the date is a plain yyyy-mm-dd, read as UTC noon so no time zone can move it. */
+/**
+ * "1 January 1987" / "1. Jänner 1987" — the date is a plain yyyy-mm-dd, read as UTC
+ * noon so no time zone can move it. The locale is the language registry's
+ * (de → de-AT, en → en-GB; i18n step M1).
+ */
 function formatDate(iso, language) {
   try {
-    const locale = language === "de" ? "de-AT" : "en-GB";
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat(localeFor(language), {
       day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
     }).format(new Date(iso + "T12:00:00Z"));
   } catch {

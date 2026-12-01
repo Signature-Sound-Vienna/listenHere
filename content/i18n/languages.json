@@ -1,0 +1,33 @@
+{
+  "_about": "The exhibit's language registry: the ONLY list of languages anywhere (design-2026-11-28-exhibit-i18n.md §3.3). tools/prep_exhibit_i18n.py compiles it to app/static/exhibit/data/i18n/languages.js. status: 'published' may be offered to visitors and must be complete; 'draft' is shown only with ?i18nDrafts=1 (or when staff configure it with ?languages=).",
+  "source": "en",
+  "languages": {
+    "en": {
+      "endonym": "English",
+      "locale": "en-GB",
+      "dir": "ltr",
+      "fallback": [],
+      "plurals": ["one", "other"],
+      "logos": "en",
+      "handFont": true,
+      "status": "published"
+    },
+    "de": {
+      "endonym": "Deutsch",
+      "locale": "de-AT",
+      "dir": "ltr",
+      "fallback": ["en"],
+      "plurals": ["one", "other"],
+      "logos": "de",
+      "handFont": true,
+      "status": "draft",
+      "reviewers": ["Chanda", "David"],
+      "registers": {
+        "kids": "du",
+        "adults": "Sie",
+        "expert": "Sie, or impersonal",
+        "all": "Sie, short and neutral"
+      }
+    }
+  }
+}

@@ -410,6 +410,13 @@ test.describe('47. The attract loop', () => {
     await expect(de.locator('.ab-intro p[lang="de"]')).toContainText('Neujahrstag');
     await expect(de.locator('.ab-fwf p[lang="de"]')).toContainText('Wissenschaftsfond');
     await expect(de.locator('.ab-title')).toHaveText('Same Procedure as Every Year?');
+    // i18n step M0: the copy carries its reader's lang and dir, and a line that
+    // falls back to English (the title, by design) says so in its own lang.
+    await expect(de).toHaveAttribute('lang', 'de');
+    await expect(de).toHaveAttribute('dir', 'ltr');
+    await expect(en).toHaveAttribute('lang', 'en');
+    await expect(de.locator('.ab-title')).toHaveAttribute('lang', 'en');
+    await expect(de.locator('.ab-eyebrow')).toHaveAttribute('lang', 'de');
     await expect(de.locator('.ab-tap span[lang="de"]')).toContainText('Tippen Sie, um loszulegen');
     await expect(en.locator('.ab-tap span[lang="en"]')).toContainText('Tap to get started');
     await expect(en.locator('.ab-eyebrow')).toHaveText("Vienna's New Year's Concerts");

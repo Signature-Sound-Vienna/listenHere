@@ -22,6 +22,14 @@
 // `index`).
 
 import { DEFAULTS } from "./config.js";
+import { languageCodes, languageInfo } from "./strings.js";
+
+/** A language row's chip: its endonym and, for a language not yet published, its status. */
+function languageName(code) {
+  const info = languageInfo(code);
+  if (!info) return code;
+  return info.status === "published" ? info.endonym : `${info.endonym} (${info.status})`;
+}
 import { PALETTES, CATEGORY_KEYS, categoryOptions } from "./themes.js";
 
 /** Panel labels for the theme categories (staff-facing English, see header). */
@@ -63,17 +71,30 @@ const TABS = [
         key: "languages",
         index: 0,
         label: "Near half language",
-        options: ["en", "de"],
-        display: (v) => (v === "de" ? "Deutsch" : "English"),
-        hint: "The language viewport 0 reads: the explorers, the attract band, and every catalogue string. German strings arrive from the in-house translation; a string without one falls back to English.",
+        // From the language registry (content/i18n/languages.json), never a
+        // list of our own: the panel can offer nothing the exhibit lacks.
+        get options() {
+          return languageCodes();
+        },
+        display: languageName,
+        hint: "The language viewport 0 reads: the explorers, the attract band, and every catalogue string. The list is the language registry's, every language whatever its status; a text without a reviewed translation falls back to English (and see Drafts).",
       },
       {
         key: "languages",
         index: 1,
         label: "Far half language",
-        options: ["en", "de"],
-        display: (v) => (v === "de" ? "Deutsch" : "English"),
+        get options() {
+          return languageCodes();
+        },
+        display: languageName,
         hint: "The language viewport 1 reads. One URL parameter for both halves: ?languages=<near>,<far>.",
+      },
+      {
+        key: "i18nDrafts",
+        label: "Drafts",
+        options: [false, true],
+        display: (v) => (v ? "show" : "hide"),
+        hint: "Staff only: show the UNREVIEWED translations as well (content/i18n/, status draft), so a German half reads as the drafts stand — for proofreading on the glass. Off, as for visitors, a draft is invisible and the text falls back to English. ?i18nDrafts=1.",
       },
       {
         key: "splitOrientation",

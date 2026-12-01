@@ -21,7 +21,8 @@
 import {
   readConfig, rotationFor, bandOrientationFor, bandTapFor, viewsEnabled, DEFAULTS,
 } from "./config.js";
-import { hasString, resolveText, setDebug, t } from "./strings.js";
+import { hasString, langAttrs, resolveText, setDebug, t } from "./strings.js";
+import { installI18n } from "./i18n.js";
 import {
   getClosestAlignmentIx,
   getCorrespondingTime,
@@ -58,6 +59,9 @@ import { createRoom, ghostAngleFor, roomViewportId } from "./room.js";
 
 const config = readConfig();
 setDebug(config.debug);
+// The language registry and the interface translations (i18n.js), installed
+// before anything is painted.
+installI18n({ drafts: config.i18nDrafts });
 // ?explorers=zone (roadmap 29): the explorers live in an always-visible zone
 // on top of each half and open their cards in the side slot, instead of being
 // drawn over the half. Read once; config.js has already brought the slot.
@@ -228,6 +232,10 @@ function buildScreen(root) {
     vp.dataset.audience = config.audiences[i] ?? config.audiences[0];
     vp.dataset.activeStrip = config.activeStrip;
     vp.dataset.language = config.languages[i] ?? config.languages[0];
+    // The half's language as the browser understands it (i18n step M0): screen
+    // readers pick their voice, and hyphenation its rules, from `lang`; `dir`
+    // comes from the language registry.
+    stampLanguage(vp, vp.dataset.language);
     // Set BEFORE any strip mounts, like the side slot below: the strap's
     // reserved padding narrows the strips column, and WaveSurfer sizes its
     // canvases from the width it sees at creation. The button rail mounts
@@ -1232,6 +1240,13 @@ boot().then(
     _signalReady(false);
   },
 );
+
+/** Put `lang` and `dir` on an element for a language code (i18n step M0). */
+function stampLanguage(el, code) {
+  const { lang, dir } = langAttrs(code);
+  el.lang = lang;
+  el.dir = dir;
+}
 
 async function boot() {
   const exhibit = await loadExhibitData({ piece: config.piece, debug: config.debug });

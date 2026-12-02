@@ -4872,6 +4872,161 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect(st.aud.time).toBeGreaterThan(90);
     await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
   });
+
+  // --- Autopaging (0.163.0): Follow: Page ---
+
+  /** Playing, watch frame by frame until the next page move has landed: how
+   *  far the view drifted before it, how many frames the move took, and
+   *  whether the playhead ever left what is in view. */
+  const nextPageMove = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<any>((resolve, reject) => {
+          const T = (window as any)._listenTest;
+          const c0 = T.fix.cont;
+          const v0 = { ...c0.view };
+          const n0 = c0.pages;
+          const start = performance.now();
+          let drift = 0;
+          let glideFrames = 0;
+          let playheadOut = 0;
+          const step = () => {
+            const c = T.fix.cont;
+            if (performance.now() - start > 25_000) return reject(new Error('no page move in 25 s'));
+            if (!T.fix.aud.playing) return reject(new Error('playback stopped'));
+            const pos = T.fixCtl.pos();
+            if (c.pages === n0) drift = Math.max(drift, Math.abs(c.view.t0 - v0.t0), Math.abs(c.t - c0.t));
+            else if (c.gliding) glideFrames++;
+            else return resolve({ v0, drift, glideFrames, playheadOut, lp: c.lastPage, v1: { ...c.view }, pos });
+            if (pos < c.view.t0 - 0.05 || pos > c.view.t1 + 0.02) playheadOut++;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+
+  test('43.97 Follow: Page — the continuous view stands still while the playhead crosses it, then glides one step on as the playhead passes the end of the last bar wholly in view, never later than the view\'s right edge, that bar becoming the first; a playhead outside the view brings the view to it; with the score zoomed past the strip\'s scale, the view is the score\'s narrower stretch', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await page.selectOption('#fix-cont-follow', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.follow === 'page');
+    let st = await fixState(page);
+    expect(st.cont.view.t1).toBeLessThan(40); // 40 s is outside the opening view
+    // A play from outside the view: one move, to the playhead.
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.seek(40));
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => {
+        const f = (window as any)._listenTest.fix;
+        return f.aud.playing && f.cont.pages >= 1 && !f.cont.gliding;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    st = await fixState(page);
+    expect(st.aud.time).toBeGreaterThan(st.cont.view.t0);
+    expect(st.aud.time).toBeLessThan(st.cont.view.t0 + (st.cont.view.t1 - st.cont.view.t0) / 2);
+
+    // Two page moves in a row: still, then one glide, by the edge at the latest.
+    for (let i = 0; i < 2; i++) {
+      const m = await nextPageMove(page);
+      const span = m.v0.t1 - m.v0.t0;
+      expect(m.drift).toBeLessThan(1e-6); // the view stood still until the move
+      expect(m.glideFrames).toBeGreaterThanOrEqual(3); // animated, not a cut
+      expect(m.playheadOut).toBe(0);
+      expect(m.lp.from).toBeCloseTo(m.v0.t0, 3);
+      expect(m.lp.at).toBeLessThanOrEqual(m.v0.t1 + 0.03); // never past the edge
+      expect(m.lp.at).toBeGreaterThan(m.v0.t0 + span / 2); // but not early either
+      // The carried bar: it starts in the old view and is the new view's first.
+      expect(m.lp.to).toBeGreaterThan(m.v0.t0);
+      expect(m.lp.to).toBeLessThan(m.lp.at);
+      expect(m.v1.t0).toBeCloseTo(m.lp.to, 1);
+      expect(m.pos).toBeGreaterThan(m.v1.t0);
+      expect(m.pos).toBeLessThan(m.v1.t1); // (past the middle when the carried bar is long)
+    }
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // A strip of fixed seconds and the score zoomed to 300 % (the user's
+    // setting, 2026-12-01): the score shows far less than the strip, the view
+    // is the score's stretch, and paging keeps to ITS right edge.
+    await page.selectOption('#fix-cont-zoom', '20');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.secPerView === 20);
+    await page.selectOption('#fix-score-zoom', '300');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.scale > 2.9);
+    st = await fixState(page);
+    const stripSpan = st.cont.window.t1 - st.cont.window.t0;
+    expect(st.cont.view.t1 - st.cont.view.t0).toBeLessThan(stripSpan * 0.6);
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, st.cont.view.t0 + 0.5);
+    const z = await nextPageMove(page);
+    expect(z.v0.t1).toBeLessThan(st.cont.window.t1 - 1); // the strip's edge is further on
+    expect(z.lp.at).toBeLessThanOrEqual(z.v0.t1 + 0.03);
+    expect(z.playheadOut).toBe(0);
+    expect(z.v1.t0).toBeCloseTo(z.lp.to, 1);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.98 Follow: Page keeps the holds: a wheel over the strip during playback freezes the view and playback stops at its right edge with no page move; the next play pages again; with Auto-page off the view never pages and playback stops at its right edge', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await page.selectOption('#fix-cont-follow', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.follow === 'page');
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.seek(40));
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => {
+        const f = (window as any)._listenTest.fix;
+        return f.aud.playing && f.cont.pages >= 1 && !f.cont.gliding;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const strip = (await page.locator('.fix-strip').boundingBox())!;
+    await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2);
+    await page.mouse.wheel(-90, 0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.playHeld === true);
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+    let st = await fixState(page);
+    const held = st.cont.view;
+    const pages = st.cont.pages;
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 20_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - held.t1)).toBeLessThan(0.08);
+    expect(st.cont.view.t0).toBeCloseTo(held.t0, 6);
+    expect(st.cont.pages).toBe(pages);
+    // A play the user starts is not held: it pages again.
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), held.t0 + 0.5);
+    await page.keyboard.press('Space');
+    await page.waitForFunction((n) => (window as any)._listenTest.fix.cont.pages > n, pages, { timeout: 20_000 });
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // Auto-page off: no move, and a stop at the right edge.
+    await page.click('#fix-auto-page');
+    await expect(page.locator('#fix-auto-page')).not.toBeChecked();
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+    st = await fixState(page);
+    const w = st.cont.view;
+    const n = st.cont.pages;
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, w.t1 - 0.7);
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 15_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - w.t1)).toBeLessThan(0.08);
+    expect(st.cont.view.t0).toBeCloseTo(w.t0, 6);
+    expect(st.cont.pages).toBe(n);
+  });
 });
 
 // Score-less correction (plan 2026-11-03, B1): the same alignment without its

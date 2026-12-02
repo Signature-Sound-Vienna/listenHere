@@ -2469,10 +2469,10 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
           .filter((o) => !o.hidden && !o.disabled)
           .map((o) => o.value),
       );
-    const whole = ['fit', 'width', '75', '100', '125', '150', '200', '300'];
+    const whole = ['fit', 'width', '75', '100', '125', '150', '200', '300', '400', '500', '600', '800'];
     expect(await zoomList()).toEqual(whole);
     await toContinuous(page);
-    expect(await zoomList()).toEqual(['100', '125', '150', '200', '300']);
+    expect(await zoomList()).toEqual(['100', '125', '150', '200', '300', '400', '500', '600', '800']);
     await expect(page.locator('#fix-score-zoom')).toHaveValue('100');
     let st = await fixState(page);
     expect(st.scoreZoom).toEqual({ mode: 'fit', pct: 100 }); // the fit IS the 100 %
@@ -2559,5 +2559,32 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     });
     expect(await zoomList()).toEqual(whole);
     await expect(page.locator('#fix-score-zoom')).toHaveValue('fit');
+  });
+
+  test('42.48 the continuous score\'s Follow choice: shown only in the continuous view, Scroll by default, Page when chosen; remembered, and taken back up by a fresh load', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    await expect(page.locator('#fix-cont-follow')).toBeHidden();
+    await toContinuous(page);
+    await expect(page.locator('#fix-cont-follow')).toBeVisible();
+    await expect(page.locator('#fix-cont-follow')).toHaveValue('scroll');
+    expect((await fixState(page)).cont.follow).toBe('scroll');
+    await page.selectOption('#fix-cont-follow', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.follow === 'page');
+    const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('listenHere_fixPrefs')!));
+    expect(prefs).toMatchObject({ viewMode: 'scroll', contFollow: 'page' });
+    // A fresh load opens on the continuous view, following by page.
+    await page.reload();
+    await installWorkerStub(page);
+    await enterFix(page, REF_ROW);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont?.measures > 0);
+    await expect(page.locator('#fix-cont-follow')).toHaveValue('page');
+    expect((await fixState(page)).cont.follow).toBe('page');
+    // Back on pages, the choice is out of sight.
+    await page.selectOption('#fix-view-mode', 'page');
+    await expect(page.locator('#fix-cont-follow')).toBeHidden();
   });
 });

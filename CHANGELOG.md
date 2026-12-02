@@ -1,5 +1,13 @@
 # Listen Here! CHANGELOG.md
 
+### 0.163.0 -- Correction: autopaging in the continuous score
+
+* "Follow" (Score, continuous view only; Scroll stays the default; remembered): Page holds the view still while the playhead crosses it, then glides one step on as the playhead passes the end of the last bar wholly in view, that bar becoming the first. A playhead outside the view brings the view to it. Holds and Auto-page off work as before.
+* What is in view is now what the score AND the strip show: with the score zoomed past the strip's scale, steps, bar jumps, paging, and the held stop at the right edge go by the score's narrower stretch.
+* The score zoom goes to 800 % (400, 500, 600, and 800 % added).
+* The settings drawer's push on its pull buttons is a sibling selector instead of `body:has(…)`: with the one system mounted, every node inserted anywhere had cost a whole-document style pass, and glides across a view dropped a frame in six on Fledermaus. They now hold 60 frames per second.
+* Testing: 42.48, 43.97, and 43.98 new; 42.47 takes the longer zoom list. Specs 42 and 43 pass on both browsers (145 each). Full suite, both browsers: 1,446 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
 ### 0.161.0 -- Correction: the continuous score
 
 * A second view of the score, "Continuous" (Score, View; "By page" stays the default): the whole piece as one system that scrolls under the playhead, over a strip at one fixed time scale. Playback keeps the playhead at the middle; a playhead in the view's left half is waited for, and one outside the view is glided to.

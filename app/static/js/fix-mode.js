@@ -285,7 +285,10 @@ const SCORE_MIN_PX = 160;
 /** Score zoom: + / − step, and the range, in percent of the page-fit size. */
 const SCORE_ZOOM_STEP = 25;
 const SCORE_ZOOM_MIN = 25;
-const SCORE_ZOOM_MAX = 400;
+// 800 %: a score pane squeezed small under tall lanes (the user, 2026-12-01).
+// The widest continuous system stays far inside the browsers' element-size
+// limits: Fledermaus at the widest stretch, 800 %, about 1.25 million px.
+const SCORE_ZOOM_MAX = 800;
 /** Auto-scroll keeps the selected notes this far inside the scroller's edges. */
 const SCORE_SCROLL_MARGIN_PX = 24;
 /** A detected onset within this much of an existing anchor is CLAIMED: it
@@ -426,6 +429,13 @@ let _contSpacing = 0.75;
  *  near upright. Remembered. */
 const CONT_SEC_CHOICES = [5, 10, 20, 30];
 let _contSecPerView = null;
+/** How the continuous view follows playback. "scroll": the playhead stands at
+ *  the middle and the score passes under it. "page": the view stands still
+ *  while the playhead crosses it, then glides one step on, the last whole bar
+ *  becoming the first (the user, 2026-12-01; both "test and iterate").
+ *  Remembered. */
+const CONT_FOLLOW_MODES = ["scroll", "page"];
+let _contFollow = "scroll";
 /** Fit-to-height never draws the score larger than this many pixels per
  *  layout unit: the page view's own largest (a page fills the pane's width at
  *  exactly 1). Without it a two-staff score fills the pane's height with
@@ -437,6 +447,8 @@ const CONT_EDGE_FRAC = 0.08;
 /** How long the view takes to glide to a new place (a step, a jump, the
  *  follower catching up): quick, but never a cut. */
 const CONT_GLIDE_MS = 320;
+/** A step with no whole bar to carry over moves this much of a view. */
+const CONT_STEP_FALLBACK = 0.85;
 /** Keep the selected onset's notes in view: a score zoomed past its pane is
  *  scrolled so the onset's highest note shows (and the rest, where it fits) —
  *  in the page view sideways too. Off, the score stays where the hand left
@@ -614,6 +626,7 @@ const PREF_FIELDS = [
   ["viewMode", () => _viewMode, (v) => (_viewMode = v), _oneOf(VIEW_MODES)],
   ["contSpacing", () => _contSpacing, (v) => (_contSpacing = v), _oneOf(CONT_SPACING_CHOICES)],
   ["noteFollow", () => _noteFollow, (v) => (_noteFollow = v), _isBool],
+  ["contFollow", () => _contFollow, (v) => (_contFollow = v), _oneOf(CONT_FOLLOW_MODES)],
   [
     "contSecPerView",
     () => _contSecPerView,
@@ -2940,6 +2953,10 @@ function _buildDom(contentEl, waveformsEl) {
       [150, "150 %"],
       [200, "200 %"],
       [300, "300 %"],
+      [400, "400 %"],
+      [500, "500 %"],
+      [600, "600 %"],
+      [800, "800 %"],
     ],
     _scoreZoom.mode === "pct" ? _scoreZoom.pct : _scoreZoom.mode,
     (v) => {
@@ -3082,12 +3099,25 @@ function _buildDom(contentEl, waveformsEl) {
       _contSecPerView === null ? "match" : _contSecPerView,
       (v) => _setContSecPerView(v === "match" ? null : Number(v)),
     );
+    const followSel = mkSelect(
+      "fix-cont-follow",
+      "How the view follows playback: scroll — the playhead stays at the middle and the " +
+        "score passes under it; page — the view stands still while the playhead crosses " +
+        "it, then moves on in one glide, the last whole bar becoming the first",
+      [
+        ["scroll", "Scroll"],
+        ["page", "Page"],
+      ],
+      _contFollow,
+      (v) => _setContFollow(v),
+    );
     contRow = document.createElement("div");
     contRow.className = "fix-cont-row";
     contRow.hidden = _viewMode === "page";
     contRow.append(
       row("fix-cont-spacing-row", "fix-cont-spacing", "Stretch", spacingSel),
       row("fix-cont-zoom-row", "fix-cont-zoom", "Strip", secSel),
+      row("fix-cont-follow-row", "fix-cont-follow", "Follow", followSel),
     );
     fsScore.body.append(row("fix-view-row", "fix-view-mode", "View", viewSel), contRow);
     const [followRow] = _navCheckbox(
@@ -4603,6 +4633,10 @@ function _contMount() {
     paneH: 0, // the scroller's height, and its scrollTop, as last set or seen
     vTop: 0,
     vAnim: null, // an up-and-down glide: { from, to, at }
+    anchorX: null, // the anchor's x in the score pane, and the pane's width, as last applied
+    paneW: 0,
+    xIx: null, // indices of the groups with a layout x (_contTimeAtX), for f.groups as of xIxFor
+    xIxFor: null,
   };
   f.els.scoreEl.classList.add("fix-score-cont");
 }
@@ -4808,6 +4842,108 @@ function _contXAtTime(t) {
   return gs[a].xU + ((gs[b].xU - gs[a].xU) * (t - ta)) / (tb - ta);
 }
 
+/** The strip time at the score's x (layout units): _contXAtTime turned round,
+ *  between the onsets either side, beyond the ends at the score's median pace. */
+function _contTimeAtX(x) {
+  const f = _fix;
+  const c = f.cont;
+  const gs = f.groups;
+  if (c.xIxFor !== gs) {
+    c.xIx = [];
+    gs.forEach((g, i) => {
+      if (g.xU != null) c.xIx.push(i);
+    });
+    c.xIxFor = gs;
+  }
+  const ix = c.xIx;
+  if (!ix.length || !(c.unitsPerSec > 0)) return NaN;
+  const T = (k) => _groupStripTime(gs[ix[k]]);
+  const X = (k) => gs[ix[k]].xU;
+  let lo = 0;
+  let hi = ix.length - 1;
+  if (x <= X(0)) return T(0) - (X(0) - x) / c.unitsPerSec;
+  if (x >= X(hi)) return T(hi) + (x - X(hi)) / c.unitsPerSec;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (X(mid) <= x) lo = mid;
+    else hi = mid - 1;
+  }
+  let a = lo;
+  let b = lo + 1;
+  while (a > 0 && !Number.isFinite(T(a))) a--;
+  while (b < ix.length - 1 && !Number.isFinite(T(b))) b++;
+  const ta = T(a);
+  const tb = T(b);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb) || !(X(b) > X(a))) return Number.isFinite(ta) ? ta : tb;
+  return ta + ((tb - ta) * (x - X(a))) / (X(b) - X(a));
+}
+
+/**
+ * What is in view, in strip time: the strip's window and the score's visible
+ * stretch (right of the sticky column), each side the narrower of the two.
+ * They part as soon as the score is zoomed off the strip's scale — at 300 %
+ * over a 20 s strip the score shows a few seconds of it — and the steps, the
+ * paging, and the reveal go by what is in view in BOTH (the user, 2026-12-01:
+ * paging waited for bars past the score's right edge).
+ */
+function _contViewSpan() {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.stripWindow;
+  if (!w || !c || c.t === null || !(c.scale > 0) || c.anchorX == null) return w;
+  const xa = _contXAtTime(c.t);
+  const col = c.col?.shown ? c.col.px : 0;
+  const s0 = _contTimeAtX(xa - (c.anchorX - col) / c.scale);
+  const s1 = _contTimeAtX(xa + (c.paneW - c.anchorX) / c.scale);
+  return {
+    t0: Number.isFinite(s0) ? Math.max(w.t0, s0) : w.t0,
+    t1: Number.isFinite(s1) ? Math.min(w.t1, s1) : w.t1,
+  };
+}
+
+/** The anchor that puts time L at the left of what is in view (the earlier of
+ *  the strip's answer and the score's: the narrower pane decides). */
+function _contAnchorForLeft(L) {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.stripWindow;
+  let T = L + (w.t1 - w.t0) / 2;
+  if (c.scale > 0 && c.anchorX != null) {
+    const col = c.col ? c.col.px : 0; // shown wherever a step can land
+    const s = _contTimeAtX(_contXAtTime(L) + (c.anchorX - col) / c.scale);
+    if (Number.isFinite(s)) T = Math.min(T, s);
+  }
+  return T;
+}
+
+/** The anchor that puts time R at the right of what is in view. */
+function _contAnchorForRight(R) {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.stripWindow;
+  let T = R - (w.t1 - w.t0) / 2;
+  if (c.scale > 0 && c.anchorX != null) {
+    const s = _contTimeAtX(_contXAtTime(R) - (c.paneW - c.anchorX) / c.scale);
+    if (Number.isFinite(s)) T = Math.max(T, s);
+  }
+  return T;
+}
+
+/** The left of what will be in view with the anchor at T (as _contViewSpan,
+ *  ahead of the move). */
+function _contLeftAt(T) {
+  const f = _fix;
+  const c = f.cont;
+  const w = f.stripWindow;
+  let L = T - (w.t1 - w.t0) / 2;
+  if (c.scale > 0 && c.anchorX != null) {
+    const col = c.col ? c.col.px : 0;
+    const s = _contTimeAtX(_contXAtTime(T) - (c.anchorX - col) / c.scale);
+    if (Number.isFinite(s)) L = Math.max(L, s);
+  }
+  return L;
+}
+
 /** The strip's fixed scale, px per second: the chosen seconds per view, or
  *  the score's own pace; never fewer than 2 s or more than 90 s across. */
 function _contPps() {
@@ -4864,6 +5000,8 @@ function _contApplyView() {
     const sc = f.els.scoreScroll;
     const anchorX =
       f.els.strip.getBoundingClientRect().left + (c.t * pps - left) - sc.getBoundingClientRect().left;
+    c.anchorX = anchorX;
+    c.paneW = sc.clientWidth;
     sc.scrollLeft = Math.round(c.padX + _contXAtTime(c.t) * c.scale - anchorX);
     _contCull();
     _contSyncColumn();
@@ -5160,7 +5298,7 @@ function _contFollowFrame(t) {
   const f = _fix;
   const c = f.cont;
   if (!c || c.t === null) return false;
-  const w = f.stripWindow;
+  const w = _contViewSpan(); // its right edge is the score's where the score shows less
   const crossed = c.prevPlayT !== null && !!w && c.prevPlayT <= w.t1 && t > w.t1;
   c.prevPlayT = t;
   if (_pagesHeld()) {
@@ -5169,6 +5307,7 @@ function _contFollowFrame(t) {
     _audSeek(Math.max(0, w.t1 - 0.01));
     return true;
   }
+  if (_contFollow === "page") return _contPageFrame(t);
   c.anim = null; // the follower owns the view
   if (!c.glide) {
     if (w && t >= w.t0 - 0.05 && t <= c.t) return false;
@@ -5184,6 +5323,58 @@ function _contFollowFrame(t) {
   return false;
 }
 
+/**
+ * Autopaging, one playback frame. The view stands still while the playhead
+ * crosses it, and moves on once the playhead has passed the end of the last
+ * bar wholly in view: that bar becomes the view's first, so the bar just heard
+ * stays on screen. The move is the arrows' glide, never a cut (the user,
+ * 2026-12-01: unanimated "it's a rug-pull"); playback goes on under it, the
+ * playhead carried left with the score. A playhead outside the view (a seek,
+ * a play from elsewhere) brings the view to its bar. Never selects or seeks.
+ */
+function _contPageFrame(t) {
+  const f = _fix;
+  const c = f.cont;
+  c.glide = null;
+  const v = _contViewSpan();
+  if (c.anim || !v) return false; // a move under way lands first
+  const span = v.t1 - v.t0;
+  // Paging never seeks, so no run-up to keep clear: only the view's margin.
+  // (The arrows' lead cost a third of a narrow view: a page a second.)
+  const lead = span * CONT_EDGE_FRAC;
+  const starts = c.bars.map((b) => _contTimeAtQ(b.q));
+  let t0;
+  if (t < v.t0 - 0.05 || t > v.t1) {
+    let k = -1;
+    while (k + 1 < starts.length && starts[k + 1] <= t) k++;
+    t0 = (k >= 0 ? starts[k] : t) - lead;
+  } else {
+    const p = _contNextPage(v, lead, starts);
+    // With no whole bar to carry over, the step the arrows take, fired when
+    // the playhead would stand at the next view's lead.
+    t0 = p ? p.t0 : v.t0 + span * CONT_STEP_FALLBACK;
+    if (t < (p ? p.end : t0 + lead)) return false;
+  }
+  const to = _contClampT(_contAnchorForLeft(t0));
+  if (Math.abs(to - c.t) * _contPps() < 1) return false; // the piece's end: nothing further
+  c.lastPage = { from: v.t0, to: t0, at: t }; // test surface
+  c.pages = (c.pages || 0) + 1;
+  _contGlideTo(to);
+  return false;
+}
+
+/** The next view forward: the last bar wholly in view, and starting clear of
+ *  the lead, becomes the first. `t0` is that view's left edge and `end` where
+ *  the carried bar ends; null with no whole bar to carry (one bar wider than
+ *  the view, or no measure starts in the timemap). */
+function _contNextPage(w, lead, starts) {
+  let k0 = -1;
+  for (let k = 0; k + 1 < starts.length && starts[k + 1] <= w.t1; k++) {
+    if (starts[k] - lead > w.t0 + 1e-3) k0 = k;
+  }
+  return k0 === -1 ? null : { t0: starts[k0] - lead, end: starts[k0 + 1] };
+}
+
 /** Bring a selected onset into view (the user's own selections only: the
  *  follower's are at the playhead already). */
 function _contReveal(g) {
@@ -5192,38 +5383,41 @@ function _contReveal(g) {
   if (!c || c.t === null || f.drag) return;
   if (f.aud?.playing && !_pagesHeld()) return;
   const t = _groupStripTime(g);
-  const w = f.stripWindow;
-  if (!Number.isFinite(t) || !w) return;
-  const m = (w.t1 - w.t0) * CONT_EDGE_FRAC;
-  // On the left, clear of the sticky column — but by less than a step or a
-  // jump leaves (_contLeadSec), or the onset it has just landed on, exactly at
-  // that lead, would read as out of view and pull the view to itself.
-  const left = Math.max(m, _contLeadSec()) - 16 / _contPps();
-  if (t >= w.t0 + left && t <= w.t1 - m) return;
+  const v = _contViewSpan();
+  if (!Number.isFinite(t) || !v) return;
+  const m = (v.t1 - v.t0) * CONT_EDGE_FRAC;
+  // On the left, by less than a step or a jump leaves (_contLeadSec), or the
+  // onset it has just landed on, exactly at that lead, would read as out of
+  // view and pull the view to itself.
+  const left = Math.max(m, _contLeadSec(v)) - _contLeadSlack();
+  if (t >= v.t0 + left && t <= v.t1 - m) return;
   _contGlideTo(t);
 }
 
-/** The run-in left of a place the view is stepped or jumped to: clear of the
- *  seek's own run-up, so the playhead starts inside the view. */
-function _contLeadSec() {
-  const f = _fix;
-  const w = f.stripWindow;
-  // ...and clear of the sticky column, which would otherwise cover the notes
-  // the view was moved to show.
-  const col = f.cont?.col ? (f.cont.col.px + 24) / _contPps() : 0;
-  return Math.max(w ? (w.t1 - w.t0) * CONT_EDGE_FRAC : 0, SEEK_PREROLL_SEC + 0.2, col);
+/** The run-in left of a place the view is stepped, paged, or jumped to,
+ *  inside what is in view (which already starts right of the sticky column):
+ *  clear of the seek's own run-up, so the playhead starts inside the view. */
+function _contLeadSec(v = _contViewSpan()) {
+  return Math.max(v ? (v.t1 - v.t0) * CONT_EDGE_FRAC : 0, SEEK_PREROLL_SEC + 0.2);
+}
+
+/** 16 px of the more magnified pane, in seconds. */
+function _contLeadSlack() {
+  const c = _fix.cont;
+  return 16 / Math.max(_contPps(), (c?.scale || 0) * (c?.unitsPerSec || 0));
 }
 
 /** Show the stretch of the piece that starts at time t0 on the left, with
- *  the selection on its first onset (as a page turn lands on the page's). */
-function _contShowFrom(t0) {
+ *  the selection on its first onset (as a page turn lands on the page's);
+ *  `anchor` when the caller has already worked it out. */
+function _contShowFrom(t0, anchor = null) {
   const f = _fix;
-  const w = f.stripWindow;
-  if (!w) return;
+  if (!f.stripWindow) return;
+  const T = anchor ?? _contAnchorForLeft(t0);
   const lead = _contLeadSec();
   const ix = f.groups.findIndex((g) => _groupStripTime(g) >= t0 + lead - 1e-3);
   if (ix !== -1) _select(ix, { seek: true, reveal: false });
-  _contGlideTo(t0 + (w.t1 - w.t0) / 2);
+  _contGlideTo(T);
 }
 
 /**
@@ -5235,28 +5429,30 @@ function _contShowFrom(t0) {
 function _contStep(dir) {
   const f = _fix;
   const c = f.cont;
-  const w = f.stripWindow;
-  if (!c || !w) return;
+  const v = _contViewSpan();
+  if (!c || !v) return;
   _commitPendingNudge();
-  const span = w.t1 - w.t0;
-  const lead = _contLeadSec();
+  const span = v.t1 - v.t0;
+  const lead = _contLeadSec(v);
   const starts = c.bars.map((b) => _contTimeAtQ(b.q));
   let t0 = null;
+  let anchor = null;
   if (dir > 0) {
-    for (let k = 0; k + 1 < starts.length && starts[k + 1] <= w.t1; k++) {
-      if (starts[k] - lead > w.t0 + 1e-3) t0 = starts[k] - lead;
-    }
-    if (t0 === null) t0 = w.t0 + span * 0.85;
+    const p = _contNextPage(v, lead, starts);
+    t0 = p ? p.t0 : v.t0 + span * CONT_STEP_FALLBACK;
   } else {
-    for (let k = 0; k + 1 < starts.length && starts[k] < w.t1; k++) {
-      if (starts[k] < w.t0) continue;
-      if (starts[k + 1] + lead < w.t1 - 1e-3) t0 = starts[k + 1] + lead - span;
+    for (let k = 0; k + 1 < starts.length && starts[k] < v.t1; k++) {
+      if (starts[k] < v.t0) continue;
+      if (starts[k + 1] + lead < v.t1 - 1e-3) {
+        anchor = _contAnchorForRight(starts[k + 1] + lead);
+        t0 = _contLeftAt(anchor);
+      }
       break;
     }
-    if (t0 === null) t0 = w.t0 - span * 0.85;
+    if (t0 === null) t0 = v.t0 - span * CONT_STEP_FALLBACK;
   }
-  c.lastStep = { dir, from: w.t0, to: t0 }; // test surface
-  _contShowFrom(t0);
+  c.lastStep = { dir, from: v.t0, to: t0 }; // test surface
+  _contShowFrom(t0, anchor);
 }
 
 /** Go to the k-th bar (0-based): its first onset selected, the bar at the
@@ -5416,6 +5612,14 @@ async function _setContSpacing(v) {
   if (!CONT_SPACING_CHOICES.includes(v) || v === _contSpacing) return;
   _contSpacing = v;
   if (_contActive()) await _relayout("Re-spacing the score…");
+}
+
+function _setContFollow(v) {
+  if (!CONT_FOLLOW_MODES.includes(v)) return;
+  _contFollow = v;
+  const c = _fix?.cont;
+  if (c) c.glide = null; // the scroll follower's catch-up belongs to it alone
+  _savePrefsIfChanged();
 }
 
 function _setContSecPerView(v) {
@@ -8958,7 +9162,7 @@ function _snapIntoPage() {
   const f = _fix;
   if (f.cont && _contActive()) {
     // Continuous: a play from outside the view starts at the view's left.
-    const v = f.stripWindow;
+    const v = _contViewSpan();
     const at = _audPos();
     if (v && !(at >= v.t0 - 0.05 && at < v.t1 - 0.05)) _audSeek(Math.max(0, v.t0));
     return;
@@ -12466,6 +12670,10 @@ export function fixTestState() {
           spacing: _contSpacing,
           secPerView: _contSecPerView,
           lastStep: f.cont.lastStep ? { ...f.cont.lastStep } : null,
+          follow: _contFollow,
+          view: _contViewSpan() ? { ..._contViewSpan() } : null,
+          pages: f.cont.pages || 0,
+          lastPage: f.cont.lastPage ? { ...f.cont.lastPage } : null,
           scrollTop: f.els.scoreScroll.scrollTop,
           vGliding: !!f.cont.vAnim,
           selY:

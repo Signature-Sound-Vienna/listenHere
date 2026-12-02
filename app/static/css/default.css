@@ -1716,8 +1716,12 @@ label:has(> #show-tempo-curve:disabled) {
   transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Push the whole stack when the settings drawer is open */
-body:has(#settings-drawer:not(.closed)) .drawer-btns {
+/* Push the whole stack when the settings drawer is open. A sibling
+   combinator, not body:has(): with the continuous score's 190,000 svg elements
+   mounted, that :has() made Chromium re-check the whole document on every node
+   inserted or removed anywhere, 7-9 ms each (traced 2026-12-01). The pull
+   buttons follow the drawer in the markup and in theme-setup.js alike. */
+#settings-drawer:not(.closed) ~ .drawer-btns {
   right: 380px;
 }
 

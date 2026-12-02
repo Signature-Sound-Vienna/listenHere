@@ -1716,8 +1716,12 @@ label:has(> #show-tempo-curve:disabled) {
   transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Push the whole stack when the settings drawer is open */
-body:has(#settings-drawer:not(.closed)) .drawer-btns {
+/* Push the whole stack when the settings drawer is open. A sibling
+   combinator, not body:has(): with the continuous score's 190,000 svg elements
+   mounted, that :has() made Chromium re-check the whole document on every node
+   inserted or removed anywhere, 7-9 ms each (traced 2026-12-01). The pull
+   buttons follow the drawer in the markup and in theme-setup.js alike. */
+#settings-drawer:not(.closed) ~ .drawer-btns {
   right: 380px;
 }
 
@@ -7690,6 +7694,21 @@ body.fix-mode-open #region-waveforms {
   flex: 1 1 0;
   min-width: 0;
 }
+/* Reset settings: quiet, under the fieldsets, apart from the edit buttons. */
+.fix-reset-prefs {
+  align-self: flex-start;
+  margin: 0.4em 0 0.2em 0.5em;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 0.8em;
+  color: var(--color-text-muted, #64748b);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.fix-reset-prefs:hover {
+  color: var(--color-text, inherit);
+}
 /* The re-alignment reach, the bend, and the refill: a label and its select sharing one row. */
 .fix-horizon-row select,
 .fix-bend-row select,
@@ -7855,6 +7874,37 @@ body.fix-mode-open #transport .fix-only {
 .fix-score-zoomed .fix-score-svg {
   margin: 0 auto;
 }
+/* The continuous score: one system far wider than the pane. Sideways it is
+   moved by the view alone (the wheel is taken, the bar hidden), so the score
+   and the strip can never be scrolled apart; a zoom taller than the pane
+   scrolls up and down as any page does. */
+.fix-score-cont .fix-score-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.fix-cont-row[hidden] {
+  display: none;
+}
+/* The continuous score's sticky column: the staff labels and brackets, and
+   each staff's clef, key, and meter in force, pinned at the pane's left while
+   the one system passes under it. The paper's own colour, all but opaque. */
+.fix-score-labels {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  overflow: hidden;
+  background: rgba(251, 250, 246, 0.96);
+  border-right: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.1);
+}
+.fix-score-labels[hidden] {
+  display: none;
+}
+.fix-score-labels svg {
+  display: block;
+}
 .fix-score-svg,
 .fix-score-svg svg {
   width: 100%;
@@ -7946,6 +7996,13 @@ body.fix-mode-open #transport .fix-only {
   position: relative;
   flex: 10 1 0;
   min-height: 0;
+}
+/* The waveform switched off: collapsed, not hidden — its WaveSurfer is the
+   strip's zoom + scroll and must keep its width (fix-mode.js, _laneWave).
+   !important beats the lane weights' inline flex-grow. */
+.fix-strip-ws.fix-lane-collapsed {
+  flex: 0 0 0 !important;
+  overflow: hidden;
 }
 .fix-lane-spec,
 .fix-lane-onset {

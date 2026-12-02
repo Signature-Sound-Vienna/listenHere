@@ -75,4 +75,30 @@ test.describe('57. ?align= is fetched by the browser only', () => {
     expect(r.badTimes).toMatch(new RegExp(`^Audio entry '${r.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`));
     expect(r.scoreNoMei).toBe("If 'score' is provided, 'meiUri' must also be provided (and vice versa)");
   });
+
+  // 57.7 A reload while the alignment is still loading is the user's to make:
+  // Firefox rejects the fetch the navigation cuts off, and the failure path used
+  // to answer it by sending the page to the landing page with an error,
+  // cancelling the reload (specs 29 and 49 failed on Firefox from that alone).
+  test('57.7 a reload while the alignment is loading reloads the piece, never the landing page with an error', async ({ page }) => {
+    let held = 0;
+    await page.route(
+      (url) => url.pathname === '/static/test/alignment.json',
+      async (route) => {
+        if (held++ === 0) await new Promise((r) => setTimeout(r, 1500)); // the first load is slow
+        await route.continue();
+      },
+    );
+    const navs: string[] = [];
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) navs.push(f.url());
+    });
+    await page.goto(`/?align=${env.baseUrl}/static/test/alignment.json&useLocal=${env.baseUrl}/static/test`);
+    await page.reload(); // the alignment is still on its way
+    await page.waitForFunction(() => ((window as any)._listenTest?.loadGeneration ?? 0) > 0, undefined, {
+      timeout: 20_000,
+    });
+    expect(navs.filter((u) => u.includes('error=')), 'no detour to the landing page').toEqual([]);
+    expect(page.url()).toContain('align=');
+  });
 });

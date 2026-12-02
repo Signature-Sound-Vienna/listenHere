@@ -87,6 +87,14 @@ import {
   deserialize as deserializeCorrections,
 } from "./engine/correction-model.js";
 import { constantTempoTimes } from "./engine/distribute.js";
+import {
+  getLoop,
+  activeLoop,
+  setLoop,
+  setLoopOn,
+  clearLoop,
+  onLoopChange,
+} from "./engine/loop-region.js";
 import { parseMidi, tickToSec } from "./engine/mei-synth.js";
 import {
   planRebase,
@@ -1808,6 +1816,7 @@ function _teardownFixDom(f) {
   _heldArrows.clear();
   _endDrag(f);
   _endMarquee(f);
+  _endLoopDrag(f);
   if (f.refMarquee) {
     window.removeEventListener("mousemove", f.refMarquee.onMove);
     window.removeEventListener("mouseup", f.refMarquee.onUp);
@@ -1942,6 +1951,7 @@ export function fixModePrewarm() {
   _correctionsBase = null;
   _dirtyGridFiles.clear();
   _scoreRefReviewed = false;
+  clearLoop(); // its reference timeline was the old piece's
   _closeChooser();
   _loadedCorrectionsJson = JSON.stringify({ a: [], g: [], u: {}, r: [] });
   if (_pendingRealign) {
@@ -3284,9 +3294,9 @@ function _buildDom(contentEl, waveformsEl) {
   distBtn.addEventListener("click", () => {
     _distribute().catch((err) => console.error("fix mode: distribute failed:", err));
   });
-  if (f.mode === "audio" || f.scoreless) {
+  if (f.scoreless) {
     distBtn.disabled = true;
-    distBtn.title = "Distribute works in score ↔ reference correction: it spaces ticks by the score's rhythm.";
+    distBtn.title = "Distribute needs a score: it spaces ticks by the score's rhythm.";
   }
   gapRow.appendChild(distBtn);
   // Re-alignment: at once or on demand, and how far
@@ -3593,6 +3603,7 @@ function _buildDom(contentEl, waveformsEl) {
   const ticks = document.createElement("canvas");
   ticks.className = "fix-ticks";
   ticks.addEventListener("mousedown", (e) => _onTickMouseDown(e));
+  ticks.addEventListener("mousemove", (e) => _onStripHover(e));
   // The playhead (and drag ghosting) repaints every frame during playback; it
   // gets its own canvas so the tick/connector rebuild stays selection-rate.
   const playhead = document.createElement("canvas");
@@ -3647,7 +3658,12 @@ function _buildDom(contentEl, waveformsEl) {
   loadingText.className = "fix-loading-text";
   loading.append(loadingSpin, loadingText);
 
-  root.append(score, gap, strip, conn, loading, exitBtn);
+  // The loop's bracket over the score: one element, moved, never rebuilt.
+  const loopBracket = document.createElement("div");
+  loopBracket.className = "fix-loop-bracket";
+  loopBracket.hidden = true;
+
+  root.append(score, gap, strip, conn, loopBracket, loading, exitBtn);
   contentEl.appendChild(root);
   // The region goes where Controls and Waveforms were, above the footer.
   const navFooter = document.getElementById("nav-footer");
@@ -3678,6 +3694,7 @@ function _buildDom(contentEl, waveformsEl) {
     ticks,
     playhead,
     conn,
+    loopBracket,
     pageLabel,
     pagePrefix,
     pageInput,
@@ -5301,12 +5318,14 @@ function _contFollowFrame(t) {
   const w = _contViewSpan(); // its right edge is the score's where the score shows less
   const crossed = c.prevPlayT !== null && !!w && c.prevPlayT <= w.t1 && t > w.t1;
   c.prevPlayT = t;
+  const loop = f.aud?.loopSpan;
   if (_pagesHeld()) {
-    if (!crossed) return false;
+    if (!crossed || _inLoop(t, loop)) return false; // a loop plays on, the view stays
     _audPause();
     _audSeek(Math.max(0, w.t1 - 0.01));
     return true;
   }
+  if (_inLoop(t, loop) && _contLoopPinned(loop, w)) return false;
   if (_contFollow === "page") return _contPageFrame(t);
   c.anim = null; // the follower owns the view
   if (!c.glide) {
@@ -5321,6 +5340,28 @@ function _contFollowFrame(t) {
   }
   _contSetAnchor(t + off);
   return false;
+}
+
+/**
+ * A loop that fits in the view holds it still, wrap and all: true while it
+ * does (both follow modes). One not wholly in view is glided into it once,
+ * its start at the paging lead; one wider than the view returns false and is
+ * followed as any playback, the wrap a glide back like any jump.
+ */
+function _contLoopPinned(loop, w) {
+  const c = _fix.cont;
+  if (!w) return false;
+  const span = w.t1 - w.t0;
+  const m = span * CONT_EDGE_FRAC;
+  if (loop.b - loop.a > span - 2 * m) return false;
+  if (c.anim) return true; // the glide into it lands first
+  c.glide = null;
+  if (loop.a >= w.t0 + m - 1e-3 && loop.b <= w.t1 - m + 1e-3) return true;
+  const to = _contClampT(_contAnchorForLeft(loop.a - m));
+  if (Math.abs(to - c.t) * _contPps() < 1) return true; // as far as the piece's edge allows
+  c.lastLoopPin = { from: w.t0, to: loop.a - m }; // test surface
+  _contGlideTo(to);
+  return true;
 }
 
 /**
@@ -5705,6 +5746,48 @@ function _stripRulerH() {
   return _fix?.els.lanes?.offsetTop || 0;
 }
 
+/** The strip's ruler bands' background opacity: the ticks beneath stay just visible. */
+const RULER_BG_ALPHA = 0.8;
+
+/** The loop on the strip's rulers (their own canvas, above the ticks): its
+ *  stretch shaded, its end rules, and a grab tab inside each end; a loop
+ *  turned off, a dashed outline. The tint over the lanes is the tick canvas's. */
+function _paintLoopOnRulers(ctx, w, h, R, style) {
+  const L = getLoop();
+  if (!L) return;
+  const xa = _timeToStripX(_refToTarget(L.t0));
+  const xb = _timeToStripX(_refToTarget(L.t1));
+  if (xa === null || xb === null || xb < -2 || xa > w + 2) return;
+  const col = style.getPropertyValue("--color-focus-ring").trim() || "#2563eb";
+  const a = Math.max(-2, xa);
+  const b = Math.min(w + 2, xb);
+  const tab = Math.min(LOOP_TAB_PX, xb - xa);
+  ctx.save();
+  ctx.fillStyle = col;
+  ctx.strokeStyle = col;
+  if (L.on) {
+    ctx.globalAlpha = 0.35;
+    ctx.fillRect(a, 0, b - a, R);
+    ctx.fillRect(a, h - R, b - a, R);
+    ctx.globalAlpha = 0.8;
+    for (const x of [xa, xb]) {
+      ctx.fillRect(Math.round(x) - 0.5, 0, 1.5, R);
+      ctx.fillRect(Math.round(x) - 0.5, h - R, 1.5, R);
+    }
+    ctx.globalAlpha = 0.95;
+    for (const y of [0, h - R]) {
+      ctx.fillRect(xa, y, tab, R);
+      ctx.fillRect(xb - tab, y, tab, R);
+    }
+  } else {
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    for (const y of [0.5, h - R + 0.5]) ctx.strokeRect(xa + 0.5, y, xb - xa - 1, R - 1);
+  }
+  ctx.restore();
+}
+
 /** Score-less: where the reference pane's lanes end (below its ruler). */
 function _refLanesBottom() {
   const L = _fix.els.refLanes;
@@ -5733,9 +5816,15 @@ function _paintRulers() {
   const t0 = _stripXToTime(0);
   const t1 = _stripXToTime(w);
   if (R > 0 && f.stripPps > 0 && t0 !== null) {
-    const common = { w, h: R, timeToX: (t) => _timeToStripX(t), t0, t1, pxPerSec: f.stripPps, colors };
-    const top = drawRuler(ctx, { ...common, y0: 0, edge: "top" });
-    drawRuler(ctx, { ...common, y0: h - R, edge: "bottom" });
+    // Above the tick canvas, translucent: the alignment ticks show faintly
+    // through the bands without crossing the labels or the loop's tabs.
+    const common = { w, h: R, timeToX: (t) => _timeToStripX(t), t0, t1, pxPerSec: f.stripPps, colors, bgAlpha: RULER_BG_ALPHA };
+    // The loop's marks go between the bands' background and their labels.
+    drawRuler(ctx, { ...common, y0: 0, edge: "top", parts: "bg" });
+    drawRuler(ctx, { ...common, y0: h - R, edge: "bottom", parts: "bg" });
+    _paintLoopOnRulers(ctx, w, h, R, style);
+    const top = drawRuler(ctx, { ...common, y0: 0, edge: "top", parts: "marks" });
+    drawRuler(ctx, { ...common, y0: h - R, edge: "bottom", parts: "marks" });
     f.rulers = { h: R, major: top.major, minor: top.minor, labels: top.labels };
   }
   const rc = f.els.refRuler;
@@ -7350,6 +7439,7 @@ function _redrawOverlays() {
 function _redrawOverlaysNow() {
   const f = _fix;
   _syncClicks(); // the clicks follow the ticks
+  _audSyncLoop(); // ...and the loop its ends, through a changed grid too
   const strip = f.els.strip;
   const canvas = f.els.ticks;
   const w = strip.clientWidth;
@@ -7439,6 +7529,32 @@ function _redrawOverlaysNow() {
       : null;
   let ticksDrawn = 0;
 
+  // The loop: a tint over the lanes between its ends and a rule at each.
+  // Its marks on the rulers (shading, grab tabs; off, a dashed outline, so a
+  // remembered loop is never invisible) are the ruler canvas's, above the
+  // ticks (_paintLoopOnRulers). Painted first: ticks sit on top.
+  f.loopBand = null;
+  const loopNow = getLoop();
+  if (loopNow) {
+    const xa = _timeToStripX(_refToTarget(loopNow.t0));
+    const xb = _timeToStripX(_refToTarget(loopNow.t1));
+    const R = _stripRulerH();
+    if (xa !== null && xb !== null && xb >= -2 && xa <= w + 2 && R > 0) {
+      const loopColor = style.getPropertyValue("--color-focus-ring").trim() || "#2563eb";
+      const a = Math.max(-2, xa);
+      const b = Math.min(w + 2, xb);
+      ctx.fillStyle = loopColor;
+      if (loopNow.on) {
+        ctx.globalAlpha = 0.1;
+        ctx.fillRect(a, R, b - a, h - 2 * R);
+        ctx.globalAlpha = 0.8;
+        for (const x of [xa, xb]) ctx.fillRect(Math.round(x) - 0.5, R, 1.5, h - 2 * R);
+      }
+      ctx.globalAlpha = 1;
+      f.loopBand = { x0: xa, x1: xb, on: loopNow.on }; // test surface
+    }
+  }
+
   // Unscored-audio gaps: a hatched band across the lanes between the two
   // endpoint ticks — a SPAN, so none of the point glyphs — labelled when there
   // is room. Painted first, so ticks and glyphs sit on top of it. They live
@@ -7460,7 +7576,7 @@ function _redrawOverlaysNow() {
       ctx.font = "10px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillText("unscored", (a + b) / 2, 5);
+      ctx.fillText("unscored", (a + b) / 2, _stripRulerH() + 4); // below the top ruler
       ctx.textAlign = "start";
       ctx.textBaseline = "alphabetic";
     }
@@ -7471,8 +7587,12 @@ function _redrawOverlaysNow() {
   // playback), the stretch played past the page end is veiled, with a rule
   // at the page end — so the veil appearing also says the playback is held.
   f.runOnBand = null;
-  if (_pagesHeld() && _runOnSec > 0 && f.page < f.pageCount) {
-    const s = _pageTimeSlice();
+  const runOnSlice = _pagesHeld() && _runOnSec > 0 && f.page < f.pageCount ? _pageTimeSlice() : null;
+  // ...unless a loop runs across the page end: nothing stops there then.
+  const loopCrossesEnd =
+    !!runOnSlice && !!f.aud?.loopSpan && _inLoop(runOnSlice.endT, f.aud.loopSpan);
+  if (runOnSlice && !loopCrossesEnd) {
+    const s = runOnSlice;
     const xa = s && Number.isFinite(s.endT) ? _timeToStripX(s.endT) : null;
     const xb = xa === null ? null : _timeToStripX(s.endT + _runOnSec);
     if (xa !== null && xb !== null) {
@@ -7559,6 +7679,14 @@ function _redrawOverlaysNow() {
   f.ghostTicksDrawn = ghosts; // test surface
   ctx.globalAlpha = 1;
 
+  const capY = _stripRulerH(); // the caps sit just below the top ruler, which covers the ticks
+  // Over the spectrogram's dense colours a faint tick reads as lying behind
+  // it: there each tick gets a light halo and a stronger core.
+  const specEl = f.els.laneSpec;
+  const specBand =
+    specEl && !specEl.hidden && specEl.offsetHeight > 0
+      ? { y0: f.els.lanes.offsetTop + specEl.offsetTop, y1: f.els.lanes.offsetTop + specEl.offsetTop + specEl.offsetHeight }
+      : null;
   for (const g of pageGroups) {
     if (cont) g.xScore = g.xU == null ? null : contLeft + g.xU * cont.scale;
     const dragging = g === dragGroup;
@@ -7593,6 +7721,23 @@ function _redrawOverlaysNow() {
       ctx.globalAlpha = active || multi ? 0.95 : anchor ? 0.8 : 0.35;
       ctx.moveTo(x, 0);
       ctx.lineTo(x, wb);
+      if (specBand && !active) {
+        ctx.stroke();
+        const lw = ctx.lineWidth;
+        ctx.beginPath();
+        ctx.lineWidth = lw + 2;
+        ctx.strokeStyle = "#fff";
+        ctx.globalAlpha = 0.45;
+        ctx.moveTo(x, specBand.y0);
+        ctx.lineTo(x, specBand.y1);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = 0.9;
+        ctx.moveTo(x, specBand.y0);
+        ctx.lineTo(x, specBand.y1);
+      }
       ctx.stroke();
       if (selected) {
         // A CAP, not the arrowhead this used to be: the filled triangle now
@@ -7600,13 +7745,13 @@ function _redrawOverlaysNow() {
         // in the same few pixels.
         ctx.globalAlpha = 0.95;
         ctx.fillStyle = selColor;
-        ctx.fillRect(x - 5, 0, 10, 3);
+        ctx.fillRect(x - 5, capY, 10, 3);
       } else if (multi) {
         // The multi-selection's members wear the cap in outline.
         ctx.globalAlpha = 0.95;
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = col;
-        ctx.strokeRect(x - 4.5, 0.75, 9, 2.5);
+        ctx.strokeRect(x - 4.5, capY + 0.75, 9, 2.5);
       }
       if (anchor) {
         // Anchored onsets carry a base glyph: solid square for a drag anchor,
@@ -7747,6 +7892,60 @@ function _redrawOverlaysNow() {
   }
   ctx.globalAlpha = 1;
   f.ticksOnPage = ticksDrawn;
+  _placeLoopBracket(pageGroups, rootRect, scoreRect, colPx);
+}
+
+/**
+ * The loop's bracket over the score: from its first onset's note to the next
+ * onset's after its end, open (no end tick) where the loop runs on past the
+ * page or the view. One reused element; only changed styles are written.
+ */
+function _placeLoopBracket(groups, rootRect, scoreRect, colPx) {
+  const f = _fix;
+  const el = f.els.loopBracket;
+  if (!el) return;
+  const s = activeLoop() ? _loopStrip() : null;
+  let place = null;
+  if (s && f.groups.length) {
+    const paneL = scoreRect.left - rootRect.x + colPx;
+    const paneR = scoreRect.right - rootRect.x;
+    const inView = new Set(groups);
+    const xOf = (ix) => {
+      const g = f.groups[ix];
+      return g && inView.has(g) && g.xScore != null && g.xScore >= paneL - 1 && g.xScore <= paneR + 1
+        ? g.xScore
+        : null;
+    };
+    // The first onset in the loop, and the first after it.
+    let i0 = _groupIxAtTime(s.t0 - 1e-3) + 1;
+    let i1 = _groupIxAtTime(s.t1 - 1e-3) + 1;
+    let x0 = xOf(i0);
+    let x1 = xOf(i1);
+    const openL = x0 === null;
+    const openR = x1 === null;
+    // An open end runs to the pane's edge, if any of the loop is in view.
+    let anyIn = !openL || !openR;
+    for (let i = i0; !anyIn && i < i1; i++) if (xOf(i) !== null) anyIn = true;
+    if (anyIn && i1 > i0) {
+      if (openL) x0 = paneL;
+      if (openR) x1 = paneR;
+      if (x1 - x0 >= 4) place = { x0, x1, openL, openR };
+    }
+  }
+  f.loopBracketAt = place; // test surface
+  if (!place) {
+    if (!el.hidden) el.hidden = true;
+    return;
+  }
+  if (el.hidden) el.hidden = false;
+  const top = `${Math.round(scoreRect.top - rootRect.y + 2)}px`;
+  const left = `${Math.round(place.x0)}px`;
+  const width = `${Math.round(place.x1 - place.x0)}px`;
+  if (el.style.top !== top) el.style.top = top;
+  if (el.style.left !== left) el.style.left = left;
+  if (el.style.width !== width) el.style.width = width;
+  el.classList.toggle("fix-loop-open-l", place.openL);
+  el.classList.toggle("fix-loop-open-r", place.openR);
 }
 
 /**
@@ -7833,6 +8032,7 @@ function _clickGroup(ix, shift) {
     _scheduleRedraw();
     return;
   }
+  f.multiSel.clear(); // a plain click selects this onset alone (issue #39)
   _select(ix, { seek: true });
 }
 
@@ -7930,6 +8130,11 @@ function _onTickMouseDown(e) {
   if (e.button !== 0 || f.drag) return;
   const rect = f.els.ticks.getBoundingClientRect();
   const x = e.clientX - rect.x;
+  // The rulers belong to the loop: a drag there draws one, or takes an end.
+  if (_inStripRuler(e.clientY - rect.y, rect.height)) {
+    _onLoopRulerDown(e, x);
+    return;
+  }
   const hit = _tickHit(x);
   if (hit !== -1) _holdPlayback();
   if (hit === -1) {
@@ -7955,6 +8160,9 @@ function _onTickMouseDown(e) {
     _scheduleRedraw();
     return;
   }
+  // A plain press (click or drag) on one tick drops the multi-selection, so
+  // Enter, S, and Backspace all act on that tick alone (issue #39).
+  f.multiSel.clear();
   // Editing needs the engine (auto-realign on release); before it is ready a
   // mousedown is only ever a click-select. Deliberately NOT the chip state:
   // a failed realign leaves an error chip standing, but the engine session
@@ -8142,6 +8350,213 @@ function _endMarquee(f) {
   window.removeEventListener("mousemove", m.onMove);
   window.removeEventListener("mouseup", m.onUp);
   f.marquee = null;
+}
+
+// --- The loop region's gestures: the strip's rulers, L, Escape ---
+
+/** Whether y (strip px from its top) lies on one of the strip's two rulers. */
+function _inStripRuler(y, h) {
+  const R = _stripRulerH();
+  return R > 0 && (y < R || y >= h - R);
+}
+
+/** Which loop end x (strip px) would take: 0, 1, or null. */
+function _loopEndAt(x) {
+  const b = _fix.loopBand;
+  if (!b) return null;
+  const d0 = Math.abs(x - b.x0);
+  const d1 = Math.abs(x - b.x1);
+  if (Math.min(d0, d1) > LOOP_GRAB_PX) return null;
+  return d0 <= d1 ? 0 : 1;
+}
+
+/** Strip x → strip time for a loop end: magnetic to a tick within the snap
+ *  radius (Alt bypasses, as for a tick drag), inside the recording. */
+function _loopTimeAtX(x, free) {
+  const f = _fix;
+  let t = _stripXToTime(x);
+  if (t === null) return null;
+  if (!free) {
+    let best = SNAP_RADIUS_PX + 1;
+    for (const g of _viewGroups()) {
+      const gt = _groupStripTime(g);
+      const gx = Number.isFinite(gt) ? _timeToStripX(gt) : null;
+      if (gx !== null && Math.abs(gx - x) < best) {
+        best = Math.abs(gx - x);
+        t = gt;
+      }
+    }
+  }
+  return Math.min(Math.max(0, t), f.aud?.duration ?? _refDuration());
+}
+
+function _onLoopRulerDown(e, x) {
+  const f = _fix;
+  e.preventDefault();
+  const end = _loopEndAt(x);
+  const L = getLoop();
+  const d = {
+    x0: x,
+    startX: e.clientX,
+    end,
+    // The end that stays, in reference seconds (a fresh loop: the press).
+    other: end === null ? null : end === 0 ? L.t1 : L.t0,
+    moved: false,
+    onMove: (ev) => _onLoopRulerMove(ev),
+    onUp: (ev) => _onLoopRulerUp(ev),
+  };
+  f.loopDrag = d;
+  window.addEventListener("mousemove", d.onMove);
+  window.addEventListener("mouseup", d.onUp);
+}
+
+function _onLoopRulerMove(e) {
+  const f = _fix;
+  const d = f?.loopDrag;
+  if (!d) return;
+  if (!d.moved && Math.abs(e.clientX - d.startX) < DRAG_THRESHOLD_PX) return;
+  d.moved = true;
+  const rect = f.els.ticks.getBoundingClientRect();
+  const t = _loopTimeAtX(e.clientX - rect.x, e.altKey);
+  if (t === null) return;
+  if (d.other === null) {
+    const t0 = _loopTimeAtX(d.x0, e.altKey);
+    if (t0 === null) return;
+    d.other = _targetToRef(t0);
+  }
+  setLoop(d.other, _targetToRef(t));
+}
+
+function _onLoopRulerUp(e) {
+  const f = _fix;
+  const d = f?.loopDrag;
+  if (!d) return;
+  _endLoopDrag(f);
+  if (d.moved) {
+    const L = getLoop();
+    if (L) _announce(`Loop ${_loopLabel(L)}. L turns it off and on, Esc clears it.`);
+    return;
+  }
+  // A click on a ruler: the playhead goes there, as on the empty strip.
+  const rect = f.els.ticks.getBoundingClientRect();
+  const t = _stripXToTime(e.clientX - rect.x);
+  if (t !== null && f.aud?.ready) {
+    f.lastStripSeek = { t }; // test surface
+    _audSeek(t);
+    _schedulePlayheadFrame();
+  }
+}
+
+function _endLoopDrag(f) {
+  const d = f.loopDrag;
+  if (!d) return;
+  window.removeEventListener("mousemove", d.onMove);
+  window.removeEventListener("mouseup", d.onUp);
+  f.loopDrag = null;
+}
+
+/** The strip's cursor: an end of the loop on a ruler takes ew-resize, the
+ *  rest of the rulers col-resize, the lanes their CSS default. */
+function _onStripHover(e) {
+  const f = _fix;
+  if (!f || f.drag || f.marquee || f.loopDrag) return;
+  const el = f.els.ticks;
+  const rect = el.getBoundingClientRect();
+  const x = e.clientX - rect.x;
+  let c = "";
+  if (_inStripRuler(e.clientY - rect.y, rect.height)) c = _loopEndAt(x) !== null ? "ew-resize" : "col-resize";
+  if (el.style.cursor !== c) el.style.cursor = c;
+}
+
+/** The selection's loop in strip seconds, or null: a multi-selection spans
+ *  its onsets up to the next one; a single onset (when `single`) its bar. */
+function _selectionLoopSpan(single) {
+  const f = _fix;
+  const gs = f.groups;
+  const timeOf = (ix) => (ix < gs.length ? _groupStripTime(gs[ix]) : (f.aud?.duration ?? _refDuration()));
+  if (f.multiSel.size) {
+    const ixs = [...f.multiSel].sort((a, b) => a - b);
+    const t0 = timeOf(ixs[0]);
+    const t1 = timeOf(ixs[ixs.length - 1] + 1);
+    return Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0 ? { t0, t1, multi: true } : null;
+  }
+  const ix = f.selGroupIx;
+  if (!single || ix == null || ix < 0 || !f.qOn) return null;
+  const qOf = (k) => f.qOn[gs[k].eventIxs[0]];
+  const q = qOf(ix);
+  if (!Number.isFinite(q)) return null;
+  const starts = _barStartsQ();
+  let k = -1;
+  while (k + 1 < starts.length && starts[k + 1] <= q + 1e-6) k++;
+  const qa = k >= 0 ? starts[k] : -Infinity;
+  const qb = k + 1 < starts.length ? starts[k + 1] : Infinity;
+  let i0 = ix;
+  while (i0 > 0 && qOf(i0 - 1) >= qa - 1e-6) i0--;
+  let i1 = ix + 1;
+  while (i1 < gs.length && qOf(i1) < qb - 1e-6) i1++;
+  const t0 = timeOf(i0);
+  const t1 = timeOf(i1);
+  return Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0 ? { t0, t1, multi: false } : null;
+}
+
+/** The bars' start quarters, ascending (once per piece). */
+function _barStartsQ() {
+  const f = _fix;
+  if (!f.barStartsQ) {
+    const qs = new Set();
+    for (const e of timemap || []) if ("measureOn" in e && "qstamp" in e) qs.add(e.qstamp);
+    f.barStartsQ = [...qs].sort((a, b) => a - b);
+  }
+  return f.barStartsQ;
+}
+
+/**
+ * L: loop what is marked, or turn the loop off and on. A multi-selection
+ * that is not the loop already becomes it. A single selected onset inside
+ * the loop (on or off) toggles it; outside it, or with no loop, loops the
+ * onset's bar. Score-less, a single onset only toggles.
+ */
+function _loopKey() {
+  const f = _fix;
+  const L = getLoop();
+  const toRef = (s) => ({ t0: _targetToRef(s.t0), t1: _targetToRef(s.t1) });
+  const same = (s) => {
+    const r = toRef(s);
+    return !!L && Math.abs(r.t0 - L.t0) < 1e-3 && Math.abs(r.t1 - L.t1) < 1e-3;
+  };
+  // Is the selected onset inside the loop (its ends in strip seconds)?
+  let inside = false;
+  if (L && !f.multiSel.size && f.selGroupIx != null && f.selGroupIx >= 0) {
+    const t = _groupStripTime(f.groups[f.selGroupIx]);
+    inside = t >= _refToTarget(L.t0) - 1e-6 && t < _refToTarget(L.t1) - 1e-6;
+  }
+  const sel = inside ? null : _selectionLoopSpan(true);
+  let made = null;
+  if (sel && !(sel.multi && same(sel))) made = toRef(sel);
+  else if (L) setLoopOn(!L.on);
+  if (made) setLoop(made.t0, made.t1);
+  const now = getLoop();
+  if (!now) {
+    _announce(
+      f.qOn ? "Select an onset or several to loop them." : "Select several onsets to loop them.",
+    );
+  } else {
+    _announce(now.on ? `Loop ${_loopLabel(now)}.` : "Loop off (L turns it back on).");
+  }
+}
+
+/** "bars 12–14" (or a time span score-less) for announcements. */
+function _loopLabel(L) {
+  const f = _fix;
+  const s = { t0: _refToTarget(L.t0), t1: _refToTarget(L.t1) };
+  if (f.qOn) {
+    const ixA = _groupIxAtTime(s.t0 + 1e-3);
+    const ixB = _groupIxAtTime(s.t1 - 1e-3);
+    const bA = ixA >= 0 ? _barOfQuarter(f.qOn[f.groups[ixA].eventIxs[0]]) : null;
+    const bB = ixB >= 0 ? _barOfQuarter(f.qOn[f.groups[ixB].eventIxs[0]]) : null;
+    if (bA && bB) return bA === bB ? `bar ${bA}` : `bars ${bA}–${bB}`;
+  }
+  return `${s.t0.toFixed(2)}–${s.t1.toFixed(2)} s`;
 }
 
 /** A: every onset on the page joins the multi-selection; again, none. */
@@ -8423,6 +8838,7 @@ function _buildAuditionBuffer(f, refSamples, audNotes) {
     stretch: null, // the time-stretch worklet node (null = source fallback)
     rate: 1, // playback speed, 1 = full; pitch preserved by the worklet
     workletPos: null, // the worklet's own head (test surface, ~12 Hz)
+    loopSpan: null, // {a, b} strip seconds the audition wraps (_audSyncLoop)
   };
   _applyAudBalance(f.aud);
   return _finishAuditionRender(f);
@@ -8801,6 +9217,7 @@ async function _attachStretch(f, a) {
     if (f.scoreless && f.refEarPcm) _loadWarp(f, a, node);
     node.connect(a.splitter);
     a.stretch = node;
+    if (a.loopSpan) _postLoop(a);
     f.els.speedInput.disabled = false;
     f.els.speedReset.disabled = false;
   } catch (err) {
@@ -9018,12 +9435,12 @@ function _auditionDispose(f) {
 function _audPos() {
   const a = _fix?.aud;
   if (!a) return 0;
-  return a.playing
-    ? Math.min(
-        a.duration,
-        a.pos + (a.ctx.currentTime - a.startedAt) * (a.stretch ? a.rate : 1),
-      )
-    : a.pos;
+  if (!a.playing) return a.pos;
+  let p = a.pos + (a.ctx.currentTime - a.startedAt) * (a.stretch ? a.rate : 1);
+  // The loop wraps where the audition does: a crossing of its end from below.
+  const L = a.loopSpan;
+  if (L && a.pos < L.b && p >= L.b) p = L.a + ((p - L.b) % (L.b - L.a));
+  return Math.min(a.duration, p);
 }
 
 function _audPlay() {
@@ -9054,6 +9471,7 @@ function _audPlay() {
     _updatePlayBtn();
     _schedulePlayheadFrame();
   };
+  _applyNativeLoop(a, src);
   src.start(0, a.pos);
   a.src = src;
   a.startedAt = a.ctx.currentTime;
@@ -9110,6 +9528,94 @@ function _audSeek(t) {
     _schedulePlayheadFrame();
   }
 }
+
+// ---------------------------------------------------------------------------
+// The loop region (0.165.0). engine/loop-region.js holds it in REFERENCE
+// seconds, so the main view can map it through its grids later; here it is
+// strip time (the corrected recording's, through its live grid in audio
+// mode). The audition wraps it inside the stretch worklet, whose grains
+// crossfade the seam. A per-frame seek back clicked: probed over eight
+// Fledermaus seams, +8.6 dB median at 100 % and +12.8 dB at 50 % over the
+// music's own transients, against -1.8 / +1.3 dB for the worklet's wrap; and
+// with no frames (a hidden pane) it would not wrap at all.
+// ---------------------------------------------------------------------------
+
+/** Each end plays this much before its boundary: the ends are onsets, the
+ *  first to be heard whole and the one after the end not at all. */
+const LOOP_LEAD_SEC = 0.03;
+/** A loop shorter than this is not played (the wrap would be all crossfade). */
+const LOOP_MIN_SEC = 0.1;
+/** The grab tab inside each end, on both rulers, and how near a press must
+ *  land to an end to take it. */
+const LOOP_TAB_PX = 6;
+const LOOP_GRAB_PX = 7;
+
+/** The active loop's musical ends in strip seconds, or null. */
+function _loopStrip() {
+  const L = activeLoop();
+  if (!L || !_fix) return null;
+  const t0 = _refToTarget(L.t0);
+  const t1 = _refToTarget(L.t1);
+  return Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0 ? { t0, t1 } : null;
+}
+
+/** What the audition wraps, {a, b} strip seconds: the ends less the lead,
+ *  inside the recording; null without an active loop. */
+function _loopPlaySpan() {
+  const s = _loopStrip();
+  const dur = _fix?.aud?.duration;
+  if (!s || !(dur > 0)) return null;
+  const a = Math.min(Math.max(0, s.t0 - LOOP_LEAD_SEC), dur);
+  const b = Math.min(Math.max(0, s.t1 - LOOP_LEAD_SEC), dur);
+  return b - a >= LOOP_MIN_SEC ? { a, b } : null;
+}
+
+/** Whether strip time t lies in the loop the audition plays. */
+function _inLoop(t, span = _fix?.aud?.loopSpan) {
+  return !!span && t >= span.a - 1e-3 && t < span.b;
+}
+
+/** Hand the loop to the audition: after a change to it, or to the target's
+ *  grid (audio mode maps it through). Called from every redraw; cheap when
+ *  nothing changed. Re-anchors the clock first, under the OLD span. */
+function _audSyncLoop() {
+  const a = _fix?.aud;
+  if (!a?.ready) return;
+  const span = _loopPlaySpan();
+  const old = a.loopSpan || null;
+  if ((span?.a ?? null) === (old?.a ?? null) && (span?.b ?? null) === (old?.b ?? null)) return;
+  if (a.playing) {
+    a.pos = _audPos();
+    a.startedAt = a.ctx.currentTime;
+  }
+  a.loopSpan = span;
+  if (a.stretch) _postLoop(a);
+  else if (a.src) _applyNativeLoop(a, a.src);
+}
+
+function _postLoop(a) {
+  const s = a.loopSpan;
+  a.stretch.port.postMessage({ type: "loop", start: s ? s.a : null, end: s ? s.b : null });
+}
+
+/** The fallback path (no worklet): the buffer source's own loop, a hard
+ *  splice. Only from before the loop's end: a source past it plays on. */
+function _applyNativeLoop(a, src) {
+  const s = a.loopSpan;
+  if (s && a.pos < s.b) {
+    src.loopStart = s.a;
+    src.loopEnd = s.b;
+    src.loop = true;
+  } else src.loop = false;
+}
+
+// The loop belongs to the session, not to one entry: any change reaches the
+// audition and the drawing of whichever correction is open.
+onLoopChange(() => {
+  if (!_fix) return;
+  _audSyncLoop();
+  _scheduleRedraw();
+});
 
 /**
  * The current page's playback slice: from its first group's live onset to
@@ -9188,7 +9694,11 @@ function _audToggle() {
       _fix.cont.prevPlayT = null;
       _fix.cont.glide = null;
     }
-    if (_pageOnly) _snapIntoPage();
+    const loop = _fix.aud.loopSpan;
+    if (loop) {
+      // A loop rules the play: from outside it, playback starts at its start.
+      if (!_inLoop(_audPos(), loop)) _audSeek(loop.a);
+    } else if (_pageOnly) _snapIntoPage();
     _audPlay();
   }
 }
@@ -9313,7 +9823,15 @@ function _followPlayback() {
   const f = _fix;
   const t = _audPos();
   if (f.cont && _contActive() && _contFollowFrame(t)) return;
-  const ix = _groupIxAtTime(t);
+  let ix = _groupIxAtTime(t);
+  // A loop's played start lies its lead before the first onset: the onset
+  // before it, perhaps a page back, is not the one sounding next.
+  const loop = f.aud?.loopSpan;
+  const inLoop = _inLoop(t, loop);
+  if (inLoop) {
+    const ls = _loopStrip();
+    if (ls && t < ls.t0) ix = Math.max(ix, _groupIxAtTime(ls.t0 + 1e-6));
+  }
   if (ix === -1) {
     _setSounding(false);
     return;
@@ -9327,9 +9845,15 @@ function _followPlayback() {
   } else if (floor) {
     f.followFloor = null;
   }
+  // Inside a loop nothing stops playback but the loop's own wrap: held, or
+  // with Auto-page off, the page stays and so does the selection.
+  if (inLoop && _pagesHeld() && f.groups[ix].page !== f.page) {
+    _setSounding(false);
+    return;
+  }
   // Page-only playback (Auto-page off, or held): pause at the page boundary
   // instead of turning the page.
-  if (_pagesHeld() && f.groups[ix].page > f.page) {
+  if (_pagesHeld() && f.groups[ix].page > f.page && !inLoop) {
     // The run-on: past the page end, playback goes on for _runOnSec with the
     // page and the selection left alone, then stops back at the page end.
     const endT = _pageTimeSlice()?.endT ?? _groupStripTime(f.groups[ix]);
@@ -10212,7 +10736,7 @@ async function _commitAnchor(groupIx, t, kind) {
     // A batch replays ONCE at its end, from its first fix to its last.
     _batch.first = _batch.first || _lastReplay;
   } else if (!_replaySuppressed) {
-    _replayFix(_lastReplay);
+    _replayFix(_lastReplay, { auto: true });
   }
 }
 
@@ -10319,6 +10843,8 @@ async function _commitGridAnchor(groupIx, t, kind) {
       { refT, t, kind, ts: Date.now(), i: f.scoreless ? undefined : i, q: entry.q },
       ctx,
     );
+    // A distributed anchor re-committed (Enter, a drag) is reviewed now.
+    delete findTargetAnchor(_corrections, file, refT)?.distributed;
     segs = [
       left,
       _autoRealign ? _aheadGridSpan(refT, t) : _nextLocalGridSpan(groupIx, refT, t),
@@ -10461,7 +10987,7 @@ async function _commitGridAnchor(groupIx, t, kind) {
   if (_batch) {
     _batch.first = _batch.first || _lastReplay;
   } else if (!_replaySuppressed) {
-    _replayFix(_lastReplay);
+    _replayFix(_lastReplay, { auto: true });
   }
 }
 
@@ -10611,7 +11137,7 @@ async function _realignPending() {
     _syncCorrectionsHeader();
     _auditionRerender(t0, entry.renderT1);
     _lastReplay = { t0, fixedT: t0 };
-    if (!_replaySuppressed) _replayFix(_lastReplay);
+    if (!_replaySuppressed) _replayFix(_lastReplay, { auto: true });
   }
   _setChip("ready", "Correction engine ready");
   _syncRealignUi();
@@ -10785,7 +11311,9 @@ function _redoGridEntryData(entry) {
   if (entry.floating) return; // an auto-anchor-off move laid none
   const slot = targetSlot(_corrections, entry.file, true);
   slot.anchors = slot.anchors.filter((a) => Math.abs(a.refT - entry.refT) > 1e-6);
-  slot.anchors.push({ refT: entry.refT, t: entry.t, kind: entry.kind, ts: null, i: entry.i, q: entry.q });
+  const laid = { refT: entry.refT, t: entry.t, kind: entry.kind, ts: null, i: entry.i, q: entry.q };
+  if (entry.distributed) laid.distributed = true;
+  slot.anchors.push(laid);
   slot.anchors.sort((a, b) => a.refT - b.refT);
   _syncCorrectionsHeader();
 }
@@ -11346,7 +11874,7 @@ async function _snapSelectionToOnsets() {
       }
       if (b.first) {
         _lastReplay = { t0: b.first.t0, fixedT: b.first.fixedT };
-        if (!_replaySuppressed) _replayFix(_lastReplay);
+        if (!_replaySuppressed) _replayFix(_lastReplay, { auto: true });
       }
     }
   }
@@ -11437,7 +11965,8 @@ async function _toggleAnchorSelection() {
 /** Whether a group's anchor is a DISTRIBUTED one (placed, not reviewed). */
 function _groupDistributed(g) {
   const f = _fix;
-  if (!f || f.mode === "audio") return false;
+  if (!f || f.scoreless) return false;
+  if (f.mode === "audio") return !!_groupTargetAnchor(g)?.distributed;
   return g.eventIxs.some((e) => !!findAnchor(_corrections, e)?.distributed);
 }
 
@@ -11451,8 +11980,9 @@ function _groupDistributed(g) {
  * DISTRIBUTED anchors — kind "drag" with `distributed: true`, so a file opens
  * in versions without the flag — which no refill moves and which look
  * unreviewed until a gesture on them promotes them. A distributed tick
- * inside a new span is free again. Score ↔ reference sessions only; a span
- * with an unscored gap in it is refused.
+ * inside a new span is free again. Any session with a score: audio ↔
+ * reference lays the anchors on the target's grid (_distributeOnGrid).
+ * Score ↔ reference refuses a span with an unscored gap in it.
  *
  * Applied at once as ONE undo step: a batch of fix-anchor entries, one per
  * tick that changes, each owning the local linear fill (by quarter — the
@@ -11463,8 +11993,9 @@ function _groupDistributed(g) {
 async function _distribute() {
   const f = _fix;
   if (!f) return;
-  if (f.mode === "audio" || f.scoreless) {
-    _announce("Distribute works in score ↔ reference correction: it spaces ticks by the score's rhythm.");
+  const audio = f.mode === "audio";
+  if (f.scoreless || !f.qOn) {
+    _announce("Distribute needs a score: it spaces ticks by the score's rhythm.");
     return;
   }
   if (f.realignBusy || _batch) {
@@ -11473,7 +12004,7 @@ async function _distribute() {
   }
   const refOn = scoreAlignment?.ref_onset;
   const refOff = scoreAlignment?.ref_offset;
-  if (!Array.isArray(refOn) || !Array.isArray(refOff)) {
+  if (!audio && (!Array.isArray(refOn) || !Array.isArray(refOff))) {
     _announce("This alignment has no ref_offset table; corrections need one.");
     return;
   }
@@ -11492,26 +12023,32 @@ async function _distribute() {
   }
   const iLoEv = _anchorEventOf(f.groups[lo]);
   const iHiEv = _anchorEventOf(f.groups[hi]);
-  if (_corrections.gaps.some((gp) => gp.i >= iLoEv && gp.i < iHiEv)) {
+  if (!audio && _corrections.gaps.some((gp) => gp.i >= iLoEv && gp.i < iHiEv)) {
     _announce("An unscored gap lies inside the span: distribute on either side of it.");
     return;
   }
+  // Audio ↔ reference: the anchors are the target recording's, keyed by
+  // reference time; the score's quarters still set the rhythm.
   const ticks = [];
   for (let ix = lo; ix <= hi; ix++) {
     const g = f.groups[ix];
     const i = _anchorEventOf(g);
-    const reviewed = g.eventIxs.some((e) => {
-      const a = findAnchor(_corrections, e);
-      return a && !a.distributed;
-    });
+    const prev = audio ? _groupTargetAnchor(g) : findAnchor(_corrections, i);
+    const reviewed = audio
+      ? !!prev && !prev.distributed
+      : g.eventIxs.some((e) => {
+          const a = findAnchor(_corrections, e);
+          return a && !a.distributed;
+        });
     ticks.push({
       ix,
       i,
       q: f.qOn[i],
       t: _groupStripTime(g),
+      refT: audio ? _groupKeyRefT(g) : null,
       end: ix === lo || ix === hi,
       fixed: ix === lo || ix === hi || reviewed,
-      prev: findAnchor(_corrections, i),
+      prev,
     });
   }
   let times;
@@ -11519,6 +12056,11 @@ async function _distribute() {
     times = constantTempoTimes(ticks.map((k) => ({ q: k.q, t: k.t, fixed: k.fixed })));
   } catch (err) {
     _announce(`Cannot distribute here: ${err.message.replace(/^distribute: /, "")}.`);
+    return;
+  }
+  if (audio) {
+    const res = _distributeOnGrid(f, ticks, times);
+    if (res) _finishDistribute(f, ticks, times, lo, hi, res);
     return;
   }
   const dur = _refDuration();
@@ -11637,6 +12179,129 @@ async function _distribute() {
     e.selfAfter = { on: refOn[e.i], off: refOff[e.i] };
     e.renderT1 = Math.max(e.window.t1, renderT1);
   }
+  _finishDistribute(f, ticks, times, lo, hi, { entries, filled, degenerate, renderT1 });
+}
+
+/**
+ * Distribute, audio ↔ reference: the free ticks become DISTRIBUTED target
+ * anchors at their constant-tempo times (a free end, an approve pin), and the
+ * target's grid between consecutive ticks that touch a moved one is filled
+ * linearly — the ticks carry the tempo, so nothing outside the span moves.
+ * One fix-grid-anchor entry per changed tick; each raster sample is owned by
+ * exactly one (the moved tick to its right, else to its left). Returns
+ * {entries, filled, degenerate, renderT1}, or null after announcing why not.
+ */
+function _distributeOnGrid(f, ticks, times) {
+  const file = f.targetFile;
+  const grid = _targetGrid();
+  const refGrid = alignmentGrids[f.refFile];
+  if (!grid || !refGrid || grid.length !== refGrid.length) {
+    _announce(`${file} has no grid on the reference raster; nothing to distribute.`);
+    return null;
+  }
+  const ctx = {
+    refGrid,
+    tLo: grid[0],
+    tHi: grid[grid.length - 1],
+    base: {
+      gridLength: grid.length,
+      duration: waveformPeaks[file]?.duration ?? f.targetInfo?.duration ?? null,
+    },
+  };
+  const entryOf = new Map();
+  ticks.forEach((tk, k) => {
+    const pin = tk.end && !tk.prev;
+    if (tk.fixed && !pin) return;
+    entryOf.set(k, {
+      type: "fix-grid-anchor",
+      file,
+      refT: tk.refT,
+      i: tk.i,
+      q: tk.q,
+      t: times[k],
+      kind: pin ? "approve" : "drag",
+      distributed: !pin,
+      barHint: _barOfQuarter(tk.q),
+      clockHint: null,
+      prevAnchor: tk.prev ? { ...tk.prev } : null,
+      own: null,
+      segments: [],
+      window: { t0: times[k], t1: times[k] },
+      renderT1: null,
+    });
+  });
+  // The model: the span's old distributed anchors come off, then the ends,
+  // then the free ticks in order (as the score ↔ reference path).
+  const slot = targetSlot(_corrections, file, true);
+  const drop = (refT) => {
+    slot.anchors = slot.anchors.filter((a) => Math.abs(a.refT - refT) > 1e-6);
+  };
+  for (const [k] of entryOf) if (ticks[k].prev?.distributed) drop(ticks[k].prev.refT);
+  const order = [...entryOf.keys()].sort((a, b) => (ticks[a].end ? 0 : 1) - (ticks[b].end ? 0 : 1) || a - b);
+  try {
+    for (const k of order) {
+      const e = entryOf.get(k);
+      setTargetAnchor(_corrections, file, { refT: e.refT, t: e.t, kind: e.kind, ts: Date.now(), i: e.i, q: e.q }, ctx);
+      const a = findTargetAnchor(_corrections, file, e.refT);
+      if (e.distributed) a.distributed = true;
+      else delete a.distributed;
+    }
+  } catch (err) {
+    for (const k of order) drop(ticks[k].refT);
+    for (const k of order) if (ticks[k].prev) slot.anchors.push({ ...ticks[k].prev });
+    slot.anchors.sort((a, b) => a.refT - b.refT);
+    _syncCorrectionsHeader();
+    _announce(`Cannot distribute here: ${err.message}`);
+    return null;
+  }
+  // The grid: each moved tick's own sample (when it sits on one), then the
+  // samples strictly between consecutive ticks where either moved.
+  ticks.forEach((tk, k) => {
+    const e = entryOf.get(k);
+    if (!e || e.kind === "approve") return;
+    const own = applyTargetAnchorValue(grid, refGrid, tk.refT, times[k]);
+    if (own) e.own = { k: own.k, before: own.before, after: times[k] };
+  });
+  let filled = 0;
+  const parts = [];
+  for (let k = 1; k < ticks.length; k++) {
+    const A = ticks[k - 1];
+    const B = ticks[k];
+    if (A.fixed && B.fixed) continue;
+    const owner = !B.fixed ? entryOf.get(k) : entryOf.get(k - 1);
+    const kLo = rasterAfter(refGrid, A.refT);
+    const kHi = rasterBefore(refGrid, B.refT);
+    owner.window.t0 = Math.min(owner.window.t0, times[k - 1]);
+    owner.window.t1 = Math.max(owner.window.t1, times[k]);
+    if (kHi < kLo) continue;
+    const seg = { refA: A.refT, tA: times[k - 1], refB: B.refT, tB: times[k], kLo, kHi, interiorCount: kHi - kLo + 1 };
+    const vals = _linearGridFill(seg, refGrid.slice(kLo, kHi + 1));
+    const before = applyGridSegment(grid, seg, vals);
+    const part = { kLo, kHi, interiorCount: seg.interiorCount, before: before.before, after: vals.slice() };
+    owner.segments.push(part);
+    parts.push(part);
+    filled++;
+  }
+  f.lastExactEdits = _exactAnchorsInGrid(grid, refGrid, file, parts);
+  _dirtyGridFiles.add(file);
+  _recomputeProjection(f);
+  const { on: pOn, off: pOff } = _audTables(f);
+  let renderT1 = times[times.length - 1];
+  for (let e = ticks[0].i; e <= ticks[ticks.length - 1].i; e++) {
+    const end = pOn[e] + _soundingDur(pOn, pOff, e);
+    if (Number.isFinite(end)) renderT1 = Math.max(renderT1, end);
+  }
+  const entries = [...entryOf.values()].sort((a, b) => a.refT - b.refT);
+  for (const e of entries) e.renderT1 = Math.max(e.window.t1, renderT1);
+  return { entries, filled, degenerate: 0, renderT1 };
+}
+
+/** Distribute's common close: one undo step, the test surface, the UI, the replay. */
+function _finishDistribute(f, ticks, times, lo, hi, { entries, filled, degenerate, renderT1 }) {
+  if (!entries.length) {
+    _announce("Nothing to distribute: every tick in the span is anchored.");
+    return;
+  }
   if (entries.length === 1) pushFixUndoEntry(entries[0]);
   else {
     pushFixUndoEntry({
@@ -11670,7 +12335,7 @@ async function _distribute() {
       ": they are anchored as distributed until you review them (Enter or a drag).",
   );
   _lastReplay = { t0: times[0], fixedT: times[1] };
-  if (!_replaySuppressed) _replayFix(_lastReplay);
+  if (!_replaySuppressed) _replayFix(_lastReplay, { auto: true });
 }
 
 /** One entry of a fix-anchor-batch through history. */
@@ -11691,10 +12356,21 @@ function _replayStartT(t0, fixedT) {
 }
 
 /** Replay the span a commit invalidated. Shared by the auto-replay and R. */
-function _replayFix(r) {
+function _replayFix(r, { auto = false } = {}) {
   const f = _fix;
   if (!f || !r || !f.aud?.ready) return false;
   f.followFloor = null;
+  // A fix inside a loop: the loop's next pass is its replay. Paused, the
+  // loop starts (held, so it plays on without moving the view).
+  const loop = f.aud.loopSpan;
+  if (auto && _inLoop(r.fixedT, loop)) {
+    _holdPlayback();
+    if (!f.aud.playing) {
+      _audSeek(loop.a);
+      _audPlay();
+    }
+    return true;
+  }
   // A replay belongs to its fix: it is held (_holdPlayback). Held, the
   // follower never turns back to an earlier page the replay starts on, so
   // the page-only pass replays once needed (until 0.149.0) is gone.
@@ -12281,10 +12957,22 @@ function _onFixKeydown(e) {
       break;
     case "Escape":
       if (hadPendingNudge) _cancelPendingNudge();
-      else if (f.multiSel.size) {
-        f.multiSel.clear(); // first Escape drops the multi-selection…
+      else if (f.loopDrag) _endLoopDrag(f);
+      else if (getLoop()) {
+        clearLoop(); // first Escape forgets the loop…
+        _announce("Loop cleared.");
+      } else if (f.multiSel.size) {
+        f.multiSel.clear(); // …the next drops the multi-selection…
         _scheduleRedraw();
       } else exitFixMode(); // …a bare one exits
+      break;
+    case "KeyL":
+      if (e.altKey || e.shiftKey) {
+        handled = false;
+        break;
+      }
+      _commitPendingNudge();
+      _loopKey();
       break;
     default:
       handled = false;
@@ -12753,6 +13441,12 @@ export function fixTestState() {
     playHeld: !!f.playHeld,
     runOnSec: _runOnSec,
     runOnBand: f.runOnBand ? { ...f.runOnBand } : null,
+    loop: getLoop() ? { ...getLoop() } : null, // reference seconds
+    loopStrip: _loopStrip(),
+    loopSpan: f.aud?.loopSpan ? { ...f.aud.loopSpan } : null,
+    loopBand: f.loopBand ? { ...f.loopBand } : null,
+    loopBracket: f.loopBracketAt ? { ...f.loopBracketAt } : null,
+    loopPin: f.cont?.lastLoopPin ? { ...f.cont.lastLoopPin } : null,
     laneWave: _laneWave,
     prefsTaken: _prefsTaken,
     prefsStored: (() => {
@@ -12929,6 +13623,13 @@ export const fixTestControl = {
   play: () => _audPlay(),
   pause: () => _audPause(),
   pos: () => _audPos(),
+  /** The loop region from strip seconds (null t0: forget it). */
+  setLoop(t0, t1) {
+    if (t0 == null) clearLoop();
+    else setLoop(_targetToRef(t0), _targetToRef(t1));
+  },
+  /** The stretch worklet's own head (~12 Hz), or null. */
+  workletPos: () => _fix?.aud?.workletPos ?? null,
   /** Peak/RMS of the STRETCH WORKLET's own copy over [t0, t1) — what playback
    *  reads, which channelRms (the AudioBuffer) cannot see. */
   workletProbe: (t0, t1) => _workletProbe(t0, t1),

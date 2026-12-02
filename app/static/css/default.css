@@ -7989,6 +7989,11 @@ body.fix-mode-open #transport .fix-only {
   height: 100%;
   pointer-events: none;
 }
+/* Above the tick canvas (z 3), below the playhead (z 4, later in the DOM):
+   the alignment ticks show through the translucent bands, behind the labels. */
+.fix-rulers {
+  z-index: 4;
+}
 .fix-pane-tab {
   margin-top: var(--fix-ruler-h, 0px);
 }
@@ -8486,6 +8491,26 @@ body.fix-mode-open #transport .fix-only {
 .fix-connectors .fix-conn-sel {
   stroke-width: 1.8;
   opacity: 0.95;
+}
+
+/* The loop region's bracket over the score (one element, moved by the redraw):
+   a bar with an end tick at each closed end; an open end runs to the pane's edge. */
+.fix-loop-bracket {
+  position: absolute;
+  height: 6px;
+  z-index: 2;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-top: 2px solid var(--color-focus-ring, #2563eb);
+  border-left: 2px solid var(--color-focus-ring, #2563eb);
+  border-right: 2px solid var(--color-focus-ring, #2563eb);
+  opacity: 0.85;
+}
+.fix-loop-bracket.fix-loop-open-l {
+  border-left: none;
+}
+.fix-loop-bracket.fix-loop-open-r {
+  border-right: none;
 }
 
 /* Fix-mode loading overlay (cold entry / relayout after a resize). */

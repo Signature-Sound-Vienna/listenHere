@@ -126,6 +126,10 @@ export function formatRulerTime(t, major) {
  * @param {number} o.t0, o.t1 the visible time range
  * @param {number} o.pxPerSec
  * @param {{bg?: string, tick?: string, text?: string}} [o.colors]
+ * @param {number} [o.bgAlpha] the band's background opacity (default 1): below
+ *                            1, what lies beneath the band stays just visible
+ * @param {"bg"|"marks"} [o.parts] only the background, or only the ticks and
+ *                            labels (to paint something between the two)
  * @returns {{major: number, minor: number, labels: {t: number, x: number, text: string}[]}}
  */
 export function drawRuler(ctx, o) {
@@ -137,8 +141,16 @@ export function drawRuler(ctx, o) {
   out.major = major;
   out.minor = minor;
   ctx.save();
-  ctx.fillStyle = c.bg || "rgba(241, 245, 249, 0.9)";
-  ctx.fillRect(0, y0, w, h);
+  if (o.parts !== "marks") {
+    ctx.fillStyle = c.bg || "rgba(241, 245, 249, 0.9)";
+    ctx.globalAlpha = o.bgAlpha ?? 1;
+    ctx.fillRect(0, y0, w, h);
+    ctx.globalAlpha = 1;
+  }
+  if (o.parts === "bg") {
+    ctx.restore();
+    return out;
+  }
   // The content-facing edge: ticks start there and point outwards.
   const base = edge === "top" ? y0 + h : y0;
   const dir = edge === "top" ? -1 : 1;

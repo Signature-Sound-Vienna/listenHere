@@ -65,11 +65,12 @@
  *               play, pause, seek {pos seconds}, rate {value},
  *               probe {t0, t1, tag},
  *               warp {ref, rg, tg, gain} | warp {ref: null} (off),
- *               warpGrid {rg, tg, sentAt?}, ear {held}.
+ *               warpGrid {rg, tg, sentAt?}, ear {held},
+ *               loop {start, end seconds} | loop {start: null} (off).
  * Messages out: pos {pos seconds, refPos?, warpGain?} (~12/s while playing),
  *               warpAck {deliverMs, waitMs} (a new grid's first grain), ended,
  *               probe {tag, t0, t1, len, ch0: {peak, rms}, ch1: {peak, rms}}.
- * processorOptions may carry {ch0, ch1, srcRate, warp, held, playing, rate}
+ * processorOptions may carry {ch0, ch1, srcRate, warp, held, playing, rate, loop}
  * to start loaded — what an OfflineAudioContext test needs, since port
  * messages posted before rendering are not guaranteed to arrive first.
  *
@@ -160,6 +161,7 @@ class FixStretchProcessor extends AudioWorkletProcessor {
     this.n = 0; // absolute output-sample counter
     this.warp = null; // {ref, refLo, rg, tg, gain}: channel 1 is the warped reference
     this.held1 = false; // channel 1 from the held copy even under a warp (clicks)
+    this.loop = null; // {a, b} source samples: the loop region, wrapped in process()
     // Per band: its window and grain pair (older gA, younger gB: {S: source
     // start, O: output start}), and channel 1's warp grains (wA, wB: {S, O, g}).
     this.bands = BANDS.map((b) => {
@@ -176,7 +178,8 @@ class FixStretchProcessor extends AudioWorkletProcessor {
       this.held1 = !!o.held;
       this.playing = !!o.playing;
       if (o.rate) this.rate = o.rate;
-      this._seek(0);
+      if (o.loop) this._onMsg({ type: "loop", ...o.loop });
+      this._seek(o.pos ? o.pos * this.srcRate : 0);
     }
   }
 
@@ -224,6 +227,12 @@ class FixStretchProcessor extends AudioWorkletProcessor {
       this._seek(m.pos * this.srcRate);
     } else if (m.type === "rate") {
       this.rate = m.value;
+    } else if (m.type === "loop") {
+      // A loop region in seconds, or null: the nominal position wraps from its
+      // end to its start in process(), so the grains crossfade the wrap.
+      const a = m.start * this.srcRate;
+      const b = m.end * this.srcRate;
+      this.loop = m.start != null && b - a >= 1 ? { a, b } : null;
     } else if (m.type === "probe") {
       this.port.postMessage({
         type: "probe",
@@ -432,7 +441,13 @@ class FixStretchProcessor extends AudioWorkletProcessor {
       out[0][k] = y0;
       out[1][k] = warped ? w.gain * y1 : y1;
       this.n++;
+      const before = this.nominal;
       this.nominal += this.r * this.rate;
+      // The loop's wrap: only a crossing of its end from below (a position
+      // after the loop plays on). The grains still sounding read on past the
+      // end and fade out under the new ones from the start: the crossfade.
+      const lp = this.loop;
+      if (lp && before < lp.b && this.nominal >= lp.b) this.nominal -= lp.b - lp.a;
       if (this.nominal >= len) {
         this.nominal = len;
         this.playing = false;

@@ -2209,12 +2209,135 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     await page.keyboard.press('d');
     st = await fixState(page);
     expect(st.lastAnnounce).toMatch(/unscored gap lies inside/);
-    // Audio-to-audio: the button is there but disabled.
+    // Audio-to-audio with a score: the button works there too (43.102).
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !(window as any)._listenTest.fix.active);
     await enterFixOn(page, TARGET_ROW);
-    await expect(page.locator('#fix-distribute-btn')).toBeDisabled();
+    await expect(page.locator('#fix-distribute-btn')).toBeEnabled();
+  });
+
+  test('43.103 a plain click on one tick drops the multi-selection, even on one of its members, so Enter acts on that tick alone (issue #39); Shift+click still adds', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.selectOption('#fix-run-on', '0');
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    await marqueeSelect(page, sel, sel + 3);
+    expect((await fixState(page)).multiSel).toEqual([sel, sel + 1, sel + 2, sel + 3]);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const y = box.y + box.height / 2;
+    st = await fixState(page);
+    const member = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + member.x, y);
+    st = await fixState(page);
+    expect(st.multiSel).toEqual([]);
+    expect(st.selGroup).toBe(sel + 2);
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    expect(st.corrections.anchors.map((a: any) => a.i)).toEqual([st.selEventIx]);
+    // Shift+click builds a multi-selection again.
+    const other = st.pageTicks.find((p: any) => p.ix === sel + 4);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(box.x + other.x, y);
+    await page.keyboard.up('Shift');
+    expect((await fixState(page)).multiSel).toEqual([sel + 4]);
+  });
+
+  test('43.102 Distribute in audio-to-audio correction (a score present): the moved ticks become distributed TARGET anchors at a constant tempo in score time, the grid follows exactly, the record keeps the flag; one undo step restores the grid bit-exactly; redo keeps the flags; Enter promotes one', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFixOn(page, TARGET_ROW);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.selectOption('#fix-run-on', '0');
+    let st = await fixState(page);
+    expect(st.mode).toBe('audio');
+    const sel = st.selGroup;
+    const before = await gridSnapshot(page);
+    const refTables0 = await refChecksum(page);
+    const refGrid0 = await page.evaluate(() => {
+      const T = (window as any)._listenTest;
+      return Array.from(T.session.alignmentGrids[T.fix.refFile]);
+    });
+    await marqueeSelect(page, sel, sel + 4);
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastDistribute !== null);
+    st = await fixState(page);
+    expect(st.lastDistribute).toMatchObject({ lo: sel, hi: sel + 4, moved: 3, splits: 0, pinned: 2 });
+    // Only the recording's side changes: the score ↔ reference tables, its
+    // anchors, and the reference's own grid stay exactly as they were.
+    expect(await refChecksum(page)).toEqual(refTables0);
+    expect(st.corrections.anchors).toEqual([]);
+    expect(
+      await page.evaluate(() => {
+        const T = (window as any)._listenTest;
+        return Array.from(T.session.alignmentGrids[T.fix.refFile]);
+      }),
+    ).toEqual(refGrid0);
+    const an = st.gridAnchors;
+    expect(an.map((a: any) => [a.kind, !!a.distributed])).toEqual([
+      ['approve', false],
+      ['drag', true],
+      ['drag', true],
+      ['drag', true],
+      ['approve', false],
+    ]);
+    const [A, B] = [an[0], an[4]];
+    for (const a of an) {
+      expect(a.t, `anchor at ${a.refT}`).toBeCloseTo(A.t + ((a.q - A.q) * (B.t - A.t)) / (B.q - A.q), 9);
+      // The grid carries each anchor exactly, so the tick shows it.
+      expect(await projectInPage(page, a.refT)).toBeCloseTo(a.t, 6);
+    }
+    const after = await gridSnapshot(page);
+    expect(after.sameArray).toBe(true);
+    expect(after.checksum).not.toBe(before.checksum);
+    const hdr = await page.evaluate(
+      () => (window as any)._listenTest.session.loadedAlignmentJSON.header.corrections,
+    );
+    expect(hdr.anchors).toEqual([]);
+    expect(hdr.audio[TARGET_ROW].anchors.filter((a: any) => a.distributed).map((a: any) => a.kind)).toEqual([
+      'drag',
+      'drag',
+      'drag',
+    ]);
+    // One undo step: the grid bit-exact, no anchors.
+    await page.click('#undo-btn');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.gridAnchors.length === 0);
+    expect((await gridSnapshot(page)).checksum).toBe(before.checksum);
+    // Redo: the same values, the flags back.
+    await page.click('#redo-btn');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.gridAnchors.length === 5);
+    expect((await gridSnapshot(page)).checksum).toBe(after.checksum);
+    st = await fixState(page);
+    expect(st.gridAnchors.map((a: any) => [a.kind, !!a.distributed, a.t])).toEqual(
+      an.map((a: any) => [a.kind, !!a.distributed, a.t]),
+    );
+    // Enter on a distributed tick promotes it where it stands.
+    await page.keyboard.press('Escape');
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const tick = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + tick.x, box.y + box.height / 2);
+    expect((await fixState(page)).selGroup).toBe(sel + 2);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      (r) => {
+        const a = (window as any)._listenTest.fix.gridAnchors.find((x: any) => Math.abs(x.refT - r) < 1e-6);
+        return a && !a.distributed;
+      },
+      an[2].refT,
+    );
+    st = await fixState(page);
+    const promoted = st.gridAnchors.find((a: any) => Math.abs(a.refT - an[2].refT) < 1e-6);
+    expect(promoted.kind).toBe('approve');
+    expect(promoted.t).toBeCloseTo(an[2].t, 6);
   });
 
   test('43.33 the snap target can be the perceived attack instead of the detected onset — for the drag magnet and for S alike', async ({
@@ -5026,6 +5149,312 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect(Math.abs(st.aud.time - w.t1)).toBeLessThan(0.08);
     expect(st.cont.view.t0).toBeCloseTo(w.t0, 6);
     expect(st.cont.pages).toBe(n);
+  });
+
+  // --- The loop region (0.165.0) ---
+
+  /** A drag along the strip's top ruler from strip x a to b (Alt: free ends). */
+  async function rulerDrag(page: Page, xa: number, xb: number, alt = false) {
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const y = box.y + 5;
+    if (alt) await page.keyboard.down('Alt');
+    await page.mouse.move(box.x + xa, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + xa + (xb > xa ? 6 : -6), y, { steps: 2 });
+    await page.mouse.move(box.x + xb, y, { steps: 4 });
+    await page.mouse.up();
+    if (alt) await page.keyboard.up('Alt');
+  }
+
+  /** Watch playback for `ms`: the playhead's range, its wraps (steps back),
+   *  and the pages and continuous anchors seen, in order. */
+  const watchPlay = (page: Page, ms: number) =>
+    page.evaluate(async (ms) => {
+      const f = () => (window as any)._listenTest.fix;
+      let min = Infinity;
+      let max = -Infinity;
+      let wraps = 0;
+      let prev: number | null = null;
+      const pages: number[] = [];
+      const anchors: number[] = [];
+      const t0 = performance.now();
+      while (performance.now() - t0 < ms) {
+        const st = f();
+        const t = st.aud.time;
+        if (st.aud.playing) {
+          min = Math.min(min, t);
+          max = Math.max(max, t);
+          if (prev !== null && t < prev - 0.2) wraps++;
+          prev = t;
+        }
+        if (pages[pages.length - 1] !== st.page) pages.push(st.page);
+        if (st.cont) anchors.push(st.cont.t);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { min, max, wraps, pages, anchors, playing: f().aud.playing };
+    }, ms);
+
+  test('43.99 the loop region: a drag on the strip\'s ruler draws it, its ends snapping to ticks (Alt: free), an end is taken and moved, a click there only seeks; L turns it off and on; Space from outside starts at its start, playback wraps and stays in it, a seek past it plays on; Esc clears it; L loops a multi-selection up to the next onset, or the selected onset\'s bar', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    const ticks = st.pageTicks.filter((p: any) => Number.isFinite(p.t) && p.x !== null);
+    expect(ticks.length).toBeGreaterThan(8);
+    expect(st.loop).toBeNull();
+    // Drawn on the ruler, 2 px off two ticks: the ends snap onto them.
+    await rulerDrag(page, ticks[2].x + 2, ticks[5].x - 2);
+    st = await fixState(page);
+    expect(st.loop.on).toBe(true);
+    expect(st.loop.t0).toBeCloseTo(ticks[2].t, 6); // score ↔ ref: reference seconds are strip seconds
+    expect(st.loop.t1).toBeCloseTo(ticks[5].t, 6);
+    expect(st.loopSpan.a).toBeCloseTo(ticks[2].t - 0.03, 6); // played a lead before each end
+    expect(st.loopSpan.b).toBeCloseTo(ticks[5].t - 0.03, 6);
+    expect(st.multiSel?.length ?? 0).toBe(0); // the ruler is not the marquee
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return f.loopBand?.on && f.loopBracket && f.loopBracket.x1 > f.loopBracket.x0;
+    });
+    st = await fixState(page);
+    expect(st.loopBand.x0).toBeCloseTo(ticks[2].x, 0);
+    // Alt: an end lands where it was dropped.
+    const mid = (ticks[6].x + ticks[7].x) / 2;
+    await rulerDrag(page, st.loopBand.x1, mid, true);
+    st = await fixState(page);
+    expect(st.loop.t0).toBeCloseTo(ticks[2].t, 6); // the other end stayed
+    expect(st.loop.t1).toBeGreaterThan(ticks[6].t + 1e-3);
+    expect(st.loop.t1).toBeLessThan(ticks[7].t - 1e-3);
+    // Taken again without Alt: onto the tick.
+    await rulerDrag(page, st.loopBand.x1, ticks[7].x + 2);
+    st = await fixState(page);
+    expect(st.loop.t1).toBeCloseTo(ticks[7].t, 6);
+    const loop = { ...st.loop };
+    // A click on the ruler seeks and leaves the loop alone.
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    await page.mouse.click(box.x + ticks[1].x + 3, box.y + 5);
+    st = await fixState(page);
+    expect(st.lastStripSeek.t).toBeGreaterThan(ticks[1].t);
+    expect(st.loop).toEqual(loop);
+    // L with the selected onset inside the loop: off (remembered, outlined), and on again.
+    await page.mouse.click(box.x + ticks[3].x, box.y + box.height / 2);
+    st = await fixState(page);
+    expect(st.loop).toEqual(loop);
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop).toEqual({ ...loop, on: false });
+    expect(st.loopSpan).toBeNull();
+    await page.waitForFunction(() => (window as any)._listenTest.fix.loopBand?.on === false);
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop).toEqual(loop);
+    const span = st.loopSpan;
+    // Space from before the loop starts at its start; it wraps and stays in it.
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.seek(0.1));
+    await page.keyboard.press('Space');
+    const len = span.b - span.a;
+    let w = await watchPlay(page, (len * 2.3 + 0.3) * 1000);
+    expect(w.playing).toBe(true);
+    expect(w.min).toBeGreaterThan(span.a - 0.02);
+    expect(w.max).toBeLessThan(span.b + 0.02);
+    expect(w.wraps).toBeGreaterThanOrEqual(2);
+    // A seek past the loop plays on; the loop stays.
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), span.b + 0.3);
+    w = await watchPlay(page, 700);
+    expect(w.wraps).toBe(0);
+    expect(w.max).toBeGreaterThan(span.b + 0.8);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    // Esc forgets it; fix mode stays open.
+    await page.keyboard.press('Escape');
+    st = await fixState(page);
+    expect(st.active).toBe(true);
+    expect(st.loop).toBeNull();
+    await page.waitForFunction(() => (window as any)._listenTest.fix.loopBand === null);
+    // L on a multi-selection (Shift+clicks): its onsets up to the next one.
+    await page.keyboard.down('Shift');
+    await page.mouse.click(box.x + ticks[3].x, box.y + box.height / 2);
+    await page.mouse.click(box.x + ticks[4].x, box.y + box.height / 2);
+    await page.keyboard.up('Shift');
+    st = await fixState(page);
+    expect(st.multiSel.length).toBe(2);
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop.t0).toBeCloseTo(ticks[3].t, 6);
+    expect(st.loop.t1).toBeCloseTo(ticks[5].t, 6);
+    // Esc: the loop first, then the multi-selection.
+    await page.keyboard.press('Escape');
+    st = await fixState(page);
+    expect(st.loop).toBeNull();
+    expect(st.multiSel.length).toBe(2);
+    await page.keyboard.press('Escape');
+    st = await fixState(page);
+    expect(st.multiSel.length).toBe(0);
+    expect(st.active).toBe(true);
+    // L with one onset selected and no loop: its bar, from a tick to a tick.
+    await page.mouse.click(box.x + ticks[4].x, box.y + box.height / 2);
+    st = await fixState(page);
+    const selT = st.pageTicks.find((p: any) => p.ix === st.selGroup).t;
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop.t0).toBeLessThanOrEqual(selT + 1e-6);
+    expect(st.loop.t1).toBeGreaterThan(selT);
+    const times = st.pageTicks.map((p: any) => p.t);
+    expect(times.some((t: number) => Math.abs(t - st.loop.t0) < 1e-6)).toBe(true);
+    expect(st.lastAnnounce).toMatch(/^Loop bar \d+\.$/);
+    const bar = { ...st.loop };
+    // Shift+L does nothing.
+    await page.keyboard.press('Shift+L');
+    st = await fixState(page);
+    expect(st.loop).toEqual(bar);
+    // The same onset (inside): L turns it off; still inside, L turns it on.
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop).toEqual({ ...bar, on: false });
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop).toEqual(bar);
+    // An onset outside it: L makes a new loop, that onset's bar.
+    const out = ticks.find((p: any) => p.t >= bar.t1 + 1e-6)!;
+    await page.mouse.click(box.x + out.x, box.y + box.height / 2);
+    await page.keyboard.press('l');
+    st = await fixState(page);
+    expect(st.loop.on).toBe(true);
+    expect(st.loop.t0).toBeGreaterThanOrEqual(bar.t1 - 1e-6);
+    expect(st.loop.t0).toBeLessThanOrEqual(out.t + 1e-6);
+    expect(st.loop.t1).toBeGreaterThan(out.t);
+  });
+
+  test('43.100 a loop across a page end in the page view: following, the page turns on into it and back at the wrap; with Auto-page off or a held playback the page stays and playback loops past the page end, with no run-on veil; a fix inside the loop replays as the loop, from its start', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    expect(st.pageCount).toBeGreaterThan(1);
+    const endT = st.pageWindow.endT;
+    await page.evaluate((e) => (window as any)._listenTest.fixCtl.setLoop(e - 1.4, e + 1.2), endT);
+    st = await fixState(page);
+    const span = st.loopSpan;
+    const len = span.b - span.a;
+    // Following: on to page 2 and back to page 1 at the wrap.
+    await page.keyboard.press('Space');
+    let w = await watchPlay(page, (len * 1.6) * 1000);
+    expect(w.pages.slice(0, 3)).toEqual([1, 2, 1]);
+    expect(w.min).toBeGreaterThan(span.a - 0.02);
+    expect(w.max).toBeGreaterThan(endT + 0.8);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    await page.keyboard.press('Home'); // back to page 1, its first onset (outside the loop)
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 1);
+    // Auto-page off: the page will not turn, yet nothing stops at its end.
+    await page.click('#fix-auto-page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.loopBand?.on === true);
+    st = await fixState(page);
+    expect(st.pageOnly).toBe(true);
+    expect(st.runOnBand).toBeNull(); // the loop runs across the page end
+    await page.keyboard.press('Space');
+    w = await watchPlay(page, (len * 2.2) * 1000);
+    expect(w.pages).toEqual([1]);
+    expect(w.playing).toBe(true);
+    expect(w.max).toBeGreaterThan(span.b - 0.1);
+    expect(w.wraps).toBeGreaterThanOrEqual(1);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    await page.click('#fix-auto-page');
+    // A tick press holds the playback: the page stays, the loop goes round.
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), span.a);
+    await page.keyboard.press('Space');
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.aud.time > t, span.a + 0.4);
+    st = await fixState(page);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    await page.mouse.click(box.x + st.selTickX, box.y + box.height / 2);
+    st = await fixState(page);
+    expect(st.playHeld).toBe(true);
+    const sel = st.selGroup;
+    w = await watchPlay(page, (len * 1.5) * 1000);
+    expect(w.pages).toEqual([1]);
+    expect(w.playing).toBe(true);
+    expect(w.wraps).toBeGreaterThanOrEqual(1);
+    st = await fixState(page);
+    expect(st.selGroup).toBe(sel);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    // A fix inside the loop, paused: its replay is the loop, from the start.
+    const inLoop = st.pageTicks.find((p: any) => p.t > span.a + 0.2 && p.t < endT - 0.1);
+    await page.mouse.click(box.x + inLoop.x, box.y + box.height / 2);
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), 0.5);
+    await page.keyboard.press('Shift+ArrowRight'); // a nudge: a real fix (an approve replays nothing)
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.aud.playing, undefined, { timeout: 5_000 });
+    st = await fixState(page);
+    expect(st.aud.time).toBeGreaterThan(span.a - 0.02);
+    expect(st.aud.time).toBeLessThan(span.a + 0.4);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.101 a loop in the continuous view: one that fits is brought into view once and the view then stands still through the wraps, in both follow modes; one wider than the view is followed and glided back at the wrap; held (Auto-page off), playback loops past the view\'s right edge', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await viewSettled(page);
+    let st = await fixState(page);
+    const v = st.cont.view;
+    const span0 = v.t1 - v.t0;
+    // Fits: 30 % of the view, placed just beyond it.
+    await page.evaluate(([a, b]) => (window as any)._listenTest.fixCtl.setLoop(a, b), [v.t1 + 1, v.t1 + 1 + 0.3 * span0]);
+    st = await fixState(page);
+    let span = st.loopSpan;
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.loopPin !== null);
+    await viewSettled(page);
+    st = await fixState(page);
+    const pinned = st.cont.t;
+    expect(st.cont.view.t0).toBeLessThan(span.a);
+    expect(st.cont.view.t1).toBeGreaterThan(span.b);
+    let w = await watchPlay(page, ((span.b - span.a) * 2.2) * 1000);
+    expect(w.wraps).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...w.anchors) - Math.min(...w.anchors)).toBeLessThan(1e-6);
+    expect(w.anchors[0]).toBeCloseTo(pinned, 6);
+    // Follow: Page keeps it still as well.
+    await page.selectOption('#fix-cont-follow', 'page');
+    w = await watchPlay(page, ((span.b - span.a) * 1.3) * 1000);
+    expect(w.wraps).toBeGreaterThanOrEqual(1);
+    expect(Math.max(...w.anchors) - Math.min(...w.anchors)).toBeLessThan(1e-6);
+    await page.selectOption('#fix-cont-follow', 'scroll');
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    // Wider than the view: followed, and back in view after the wrap.
+    st = await fixState(page);
+    const v2 = st.cont.view;
+    const wide = 1.6 * (v2.t1 - v2.t0);
+    await page.evaluate(([a, b]) => (window as any)._listenTest.fixCtl.setLoop(a, b), [v2.t0 + 0.5, v2.t0 + 0.5 + wide]);
+    st = await fixState(page);
+    span = st.loopSpan;
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), span.b - 1.2);
+    await page.keyboard.press('Space');
+    await page.waitForFunction((a) => {
+      const f = (window as any)._listenTest.fix;
+      return f.aud.time < a + 0.6 && f.aud.time >= a - 0.02;
+    }, span.a, { timeout: 10_000 });
+    await page.waitForTimeout(600); // the glide back (320 ms) lands
+    st = await fixState(page);
+    expect(st.aud.time).toBeGreaterThan(st.cont.view.t0);
+    expect(st.aud.time).toBeLessThan(st.cont.view.t1);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    // Auto-page off: the view stays, and the loop plays on past its right edge.
+    await page.click('#fix-auto-page');
+    st = await fixState(page);
+    const held = st.cont.view;
+    expect(span.b).toBeGreaterThan(held.t1 + 0.5);
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), held.t1 - 0.4);
+    await page.keyboard.press('Space');
+    w = await watchPlay(page, 1500);
+    expect(w.playing).toBe(true);
+    expect(w.max).toBeGreaterThan(held.t1 + 0.8);
+    st = await fixState(page);
+    expect(st.cont.view.t0).toBeCloseTo(held.t0, 6);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    await page.click('#fix-auto-page');
   });
 });
 

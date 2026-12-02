@@ -202,20 +202,27 @@ Automatic alignment is good but not perfect. When the alignment includes a score
 1. **The score against the reference recording.**
 2. **Each other recording against the reference**, available once step 1 has been opened (or skipped).
 
-The correction screen shows the score above a strip with the recording's waveform, with optional **spectrogram** and **onset** lanes beneath. Ticks on the strip mark where each score event currently falls. During playback, the left ear hears the recording and the right ear a synthesised rendering of the score, so you can hear where the two part ways.
+The correction screen shows the score above a strip with the recording's waveform, with optional **spectrogram** and **onset** lanes beneath (**Lanes** also turns the waveform off). Ticks on the strip mark where each score event currently falls. During playback, the left ear hears the recording and the right ear a synthesised rendering of the score, so you can hear where the two part ways. The **speed** control slows playback without changing the pitch.
 
+The score is shown **By page** or **Continuous** (Score → View). The continuous view is the whole piece as one system scrolling under the playhead, over a strip at a fixed time scale; **Stretch** spreads the system sideways and **Strip** sets the seconds across the strip. **Follow** chooses whether it scrolls with the playhead (**Scroll**) or moves on a view at a time (**Page**). **Keep notes in view** keeps a zoomed score on the selected or sounding notes, in both views.
+
+- **Click a tick** to select it. **Drag across the empty strip** to select several, or **`Shift`-click** to add or remove one; a plain click on a tick selects that tick alone.
 - **Drag a tick** to where the note really is. It becomes an **anchor**, and the alignment ahead of it is recomputed up to the next anchor or the **Reach** horizon. **Bend** sets how far the ticks behind follow it. With **Magnet on drag**, a dragged tick snaps to nearby detected onsets.
 - **Refill** chooses how that recomputation works. **Shift** keeps the stored alignment and carries your correction into the notes around the anchor, fading over about a second. **Onsets** re-matches the span against the recording using chroma and note onsets. **Chroma** re-matches it using chroma alone, as in versions before 0.145.0. **Auto**, the default, takes shift for alignments made with the score fine pass (version 0.143.0 on) and onsets for older ones.
-- **`Left`/`Right`** step between onsets; **`Shift` + `Left`/`Right`** nudge the selected tick (add **`Alt`** for finer steps). **`Up`/`Down`** turn the score page, **`Home`/`End`** go to the first or last page, and the page number can be typed into.
+- **`Left`/`Right`** step between onsets; **`Shift` + `Left`/`Right`** nudge the selected tick (add **`Alt`** for finer steps). **`Up`/`Down`** turn the score page, **`Home`/`End`** go to the first or last page, and the page number can be typed into. In the continuous view they step by a view, and the field takes a bar number.
 - **`Enter`** anchors the selected tick where it stands, or unanchors it; on several selected ticks it anchors every free one, or unanchors them all when all are anchored. **`Backspace`/`Delete`** unanchors.
 - **`S`** moves the selected ticks to the nearest detected onset; **`A`** selects all ticks on the page.
+- **`D`** (Distribute) spaces the selected ticks, from the first to the last, at a constant tempo in score time, so their rhythm is kept. The ends stay, and any anchor inside stays and splits the span. The moved ticks are anchored but marked unreviewed (an open diamond) until you press **`Enter`** on them or drag them. It works in both steps.
 - **`G`** marks the audio after the selected onset as **unscored** (applause, a pause, an unwritten repeat), so nothing is aligned across it.
-- **`R`** replays the last fix. With **Re-align automatically** turned off, fixes only pin their ticks and **`Shift` + `R`** re-aligns the spans that are waiting.
-- **`+`/`-`** zoom the score; **`Escape`** or the **×** returns to the listening view.
+- **A loop**: drag along the time ruler at the strip's top or bottom to draw one, or press **`L`** to loop the selected ticks (one tick: its bar). The ends snap to ticks (hold **`Alt`** to place them freely) and can be dragged. **`L`** with the selected tick inside the loop turns it off and on; **`Escape`** clears it. Playback started outside the loop starts at its beginning, and it loops seamlessly at any speed, across page ends. The loop is kept on the reference's timeline, so it stays on the same music in each recording's correction.
+- **`R`** replays the last fix (inside a loop, the loop's next pass is the replay). With **Re-align automatically** turned off, fixes only pin their ticks and **`Shift` + `R`** re-aligns the spans that are waiting.
+- Working on a tick during playback holds the view: the page stops turning and playback stops at the page end. **Run-on** (Playback) lets it play on a little past the page end for context, under a grey veil. Turning **Auto-page** off holds the page always.
+- **`+`/`-`** zoom the score (up to 800 %); **`Escape`** or the **×** returns to the listening view.
 - **Go to section…** jumps to a section of the score, starting playback just before its first note.
-- Under **Playback**, the audition plays the synthesised score beside the recording, or **Clicks**: a click on every tick where it stands now, with the recording in both ears.
+- Under **Playback**, the audition plays the synthesised score beside the recording, or **Clicks**: a click on every tick where it stands now, following the music's loudness, with the recording in both ears.
 - Under **Snap to onsets**, the onset detector's **hop** and **smoothing** set how finely onsets are found for the onset lane and for snapping.
-- Time rulers along the strip's edges show the recording's seconds, following the zoom.
+- Time rulers along the strip's edges show the recording's seconds, following the zoom; the ticks show faintly through them.
+- The correction screen remembers its settings across reloads (lanes, zoom, snap, playback, and so on, but not the speed). **Reset settings** restores the defaults without touching your corrections.
 
 Every correction can be undone and redone, and **Revert alignment edits** restores the original alignment. Corrections are saved in the alignment JSON with **Save data** (with the refill methods used, in `header.corrections.refill`) and resumed when the file is loaded again. The listening view, the tempo curve, and annotation regions all follow the corrected alignment.
 

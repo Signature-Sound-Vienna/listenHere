@@ -1,5 +1,19 @@
 # Listen Here! CHANGELOG.md
 
+### 0.165.0 -- Correction: the loop region
+
+* A loop that controls playback: drag along either of the strip's rulers to draw it, its ends snapping to ticks (Alt: free); drag an end to move it. L loops the multi-selection up to the next onset, or the selected onset's bar; with that onset inside the loop, L turns it off and on. Esc clears it.
+* Shown as a band over the strip with grab tabs on both rulers, and a bracket over the score (open where it runs on past the page or the view); a loop turned off keeps a dashed outline.
+* Play from outside the loop starts at its start; a seek while playing is honoured. Inside the loop nothing stops at a page end or the view's edge, held or not, and there is no run-on.
+* The wrap happens inside the time-stretch player, whose grains crossfade it: no click at 100 % or slowed. Each end plays 30 ms before its onset.
+* The page view turns to and fro with a loop across a page end; held or with Auto-page off, the page stays. In the continuous view a loop that fits is brought into view once and then holds it still; a wider one is followed and glided back at the wrap.
+* A fix inside a loop replays as the loop: playing, its next pass; paused, from the loop's start.
+* The loop is kept on the reference recording's timeline, so it stays on the same music in another recording's correction, and lasts until the piece is reloaded.
+* The strip's time rulers lie over the ticks, which show faintly through them, so ticks no longer cross the labels or the loop's grab tabs; the selection caps sit just below the top ruler.
+* A plain click or drag on one tick drops the multi-selection, so Enter, S, and Backspace act on that tick alone (#39).
+* Distribute works in audio ↔ reference correction too, wherever there is a score: the moved ticks become distributed anchors on the recording's grid.
+* Testing: 43.99–43.103 new; 43.90 now expects Distribute enabled in audio ↔ reference. Specs 42 and 43 pass on both browsers (150 each). Full suite, both browsers: 1,451 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
 ### 0.163.0 -- Correction: autopaging in the continuous score
 
 * "Follow" (Score, continuous view only; Scroll stays the default; remembered): Page holds the view still while the playhead crosses it, then glides one step on as the playhead passes the end of the last bar wholly in view, that bar becoming the first. A playhead outside the view brings the view to it. Holds and Auto-page off work as before.

@@ -1189,6 +1189,41 @@ test.describe('41. alignment correction — model', () => {
     expect(r.after).toEqual([4.2]);
     expect(r.emptyHasTicks).toBe(false);
   });
+
+  test('41.25 distribute: constant tempo in score time between fixed points — closed form; an anchor inside splits the span; bad input refused', async ({ page }) => {
+    await page.goto('/static/js/engine/distribute.js');
+    const r = await page.evaluate(async () => {
+      const m: any = await import('/static/js/engine/distribute.js');
+      const P = (q: number, t: number | null = null) => ({ q, t, fixed: t !== null });
+      const err = (pts: any[]) => {
+        try {
+          m.constantTempoTimes(pts);
+          return null;
+        } catch (e: any) {
+          return String(e.message);
+        }
+      };
+      return {
+        // 8 s over 4 quarters: 2 s a quarter, so a dotted quaver (1.5) sits at 3 s.
+        plain: m.constantTempoTimes([P(0, 10), P(1), P(1.5), P(3), P(4, 18)]),
+        // An anchor inside (q 2 at 15 s) splits it: 2.5 s a quarter, then 1 s.
+        split: m.constantTempoTimes([P(0, 10), P(1), P(2, 15), P(3), P(4, 17)]),
+        // Ends only: nothing to move.
+        ends: m.constantTempoTimes([P(2, 5), P(3, 6)]),
+        freeEnd: err([P(0), P(1), P(2, 3)]),
+        qOrder: err([P(0, 1), P(2), P(1), P(3, 4)]),
+        tOrder: err([P(0, 5), P(1), P(2, 5)]),
+        noQ: err([P(0, 1), P(NaN), P(2, 3)]),
+      };
+    });
+    expect(r.plain).toEqual([10, 12, 13, 16, 18]);
+    expect(r.split).toEqual([10, 12.5, 15, 16, 17]);
+    expect(r.ends).toEqual([5, 6]);
+    expect(r.freeEnd).toMatch(/first and last points must be fixed/);
+    expect(r.qOrder).toMatch(/quarters must increase/);
+    expect(r.tOrder).toMatch(/fixed times must increase/);
+    expect(r.noQ).toMatch(/no quarter/);
+  });
 });
 
 /* ------------------------------------------------------------------ */

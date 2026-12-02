@@ -96,17 +96,33 @@ test.describe('60: the warped reference ear (stretch worklet)', () => {
     await page.goto(`${env.baseUrl}/`);
   });
 
-  test('60.1 the reference plays through the grids: at half speed its bursts land at twice their times, at their own pitch', async ({
+  test('60.1 the reference plays through the grids: at half speed its bursts land at twice their times, at their own pitch; the fragments the two bands leave at a hard edge stay at their measured level', async ({
     page,
   }) => {
     // Target 0–5 s ↔ reference 0–2.5 s: the reference stretched by two.
     const r = await renderWorklet(page, { seconds: 5, ch0: 'sine220', ref: 'bursts440', rg: [0, 2.5], tg: [0, 5] });
-    const starts = burstStarts(r.ch1);
+    // The bursts themselves: where the output first reaches −6 dB of their level.
+    const starts = burstStarts(r.ch1, 0.25);
     expect(starts).toHaveLength(2);
     // Grain centres are mapped, so a burst starts within 15 ms of its mapped
-    // time (measured 8 ms; mapping grain starts instead put it 31 ms late).
+    // time (mapping grain starts instead put it 31 ms late).
     expect(Math.abs(starts[0] - 1.0)).toBeLessThan(0.015);
     expect(Math.abs(starts[1] - 3.0)).toBeLessThan(0.015);
+    // The two-band stretch (0.157.0) leaves faint fragments near a HARD edge,
+    // where the bands' grains no longer cancel — measured −10.6 dB before each
+    // onset and −13 to −15 dB after each end (the single band of 0.155.0 was
+    // silent before the onset). A gated sine is the worst case; the ruling
+    // (working-docs design-2026-11-30-two-band-stretch.md) kept the two bands
+    // for the bass. Pinned at their measured level, so a regression shows.
+    const peak = (t0: number, t1: number) => {
+      let m = 0;
+      for (let i = Math.round(t0 * SR); i < Math.round(t1 * SR); i++) m = Math.max(m, Math.abs(r.ch1[i]));
+      return 20 * Math.log10(Math.max(1e-9, m / 0.5));
+    };
+    expect(peak(0.85, 0.99)).toBeLessThan(-9.5);
+    expect(peak(2.85, 2.99)).toBeLessThan(-9.5);
+    expect(peak(1.45, 1.55)).toBeLessThan(-12);
+    expect(peak(3.45, 3.55)).toBeLessThan(-12);
     // The bursts last twice as long, and keep 440 Hz (varispeed would give 220).
     expect(rms(r.ch1, 1.1, 1.3)).toBeGreaterThan(0.2);
     expect(Math.abs(frequency(r.ch1, 1.05, 1.35) - 440)).toBeLessThan(440 * 0.03);

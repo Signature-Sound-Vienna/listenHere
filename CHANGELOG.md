@@ -1,5 +1,64 @@
 # Listen Here! CHANGELOG.md
 
+### 0.163.0 -- Correction: autopaging in the continuous score
+
+* "Follow" (Score, continuous view only; Scroll stays the default; remembered): Page holds the view still while the playhead crosses it, then glides one step on as the playhead passes the end of the last bar wholly in view, that bar becoming the first. A playhead outside the view brings the view to it. Holds and Auto-page off work as before.
+* What is in view is now what the score AND the strip show: with the score zoomed past the strip's scale, steps, bar jumps, paging, and the held stop at the right edge go by the score's narrower stretch.
+* The score zoom goes to 800 % (400, 500, 600, and 800 % added).
+* The settings drawer's push on its pull buttons is a sibling selector instead of `body:has(…)`: with the one system mounted, every node inserted anywhere had cost a whole-document style pass, and glides across a view dropped a frame in six on Fledermaus. They now hold 60 frames per second.
+* Testing: 42.48, 43.97, and 43.98 new; 42.47 takes the longer zoom list. Specs 42 and 43 pass on both browsers (145 each). Full suite, both browsers: 1,446 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
+### 0.161.0 -- Correction: the continuous score
+
+* A second view of the score, "Continuous" (Score, View; "By page" stays the default): the whole piece as one system that scrolls under the playhead, over a strip at one fixed time scale. Playback keeps the playhead at the middle; a playhead in the view's left half is waited for, and one outside the view is glided to.
+* A marker interaction or a wheel scroll over the strip during playback holds the view still, and playback stops at its right edge; the next play follows again. With Auto-page off the view never follows.
+* The transport's page arrows step one view less a bar, the page field takes a bar number, and Home and End go to the first and last bar. A, the marquee, and tick drags work on the ticks in view.
+* A column pinned at the pane's left shows each staff's label and bracket with the clef, key signature, and meter in force there.
+* "Stretch" sets how far the system is spread sideways (100–400 %); "Strip" sets the seconds across the strip, or matches the score's pace. The score is fitted to the pane's height, never drawn larger than a page would be; its zoom list starts there, at 100 %. All remembered. Score-less sessions stay on pages.
+* A wheel up-and-down over the score scrolls a score zoomed past its pane, wherever the keyboard focus is, and never moves the view in time; over the strip, or sideways, it moves the view.
+* "Keep notes in view" (Score, on by default, remembered), in both views: a zoomed score glides to the selected or sounding notes (the page view jumped before), in the continuous view the highest first. Off, the score stays where it was scrolled. A hand scroll during playback suspends it until the next play.
+* A section picked while the view is held, or with Auto-page off, goes there and plays on.
+* The overlay redraw reuses its connector lines and reads layout once per frame: with the one system mounted, following playback on Fledermaus went from 7 to 60 frames per second.
+* Testing: 42.44–42.47 and 43.91–43.96 new. Specs 42 and 43 pass on both browsers (142 each). Full suite, both browsers: 1,440 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
+### 0.159.1 -- Firefox: no error page for a reload during loading
+
+* Firefox cancels the fetches still in flight when a navigation starts, and the alignment load's failure path answered that by sending the page to the landing page with "Could not fetch alignment data", cancelling the reload or navigation the user asked for. A load cut short because the page is being left no longer redirects; genuine failures still do.
+* Testing: 57.7 new (red on Firefox before the fix). Specs 29 and 49 now pass on Firefox (19), clearing 8 of the 13 known Firefox failures; specs 01, 29, 49, and 57 pass on both browsers.
+
+### 0.159.0 -- Correction: distribute ticks by the score's rhythm
+
+* Distribute (D, or the Edits button): the ticks from the first to the last selected go to a constant tempo in score time, so each keeps its rhythmic proportion. The ends stay (a free end is anchored), and an anchor inside stays and splits the span; a gap inside is refused. Score ↔ reference correction only; one undo step.
+* Distributed ticks are anchored, so no refill moves them, but look unreviewed: the free ticks' colour with an open diamond. Enter, a drag, a nudge, or S makes one an ordinary anchor. Saved as kind "drag" with `distributed: true`, so older versions still open the file.
+* Testing: 41.25 (closed form), 43.89, and 43.90 new. The spec-43 marquee helper now presses in the wider outer gap, at the whole pixel farthest from every tick: Firefox's whole-pixel mouse events had put the press inside a tick's hit window (43.32 had failed on Firefox since 13 November). Specs 42 and 43 pass on both browsers (132 each). Full suite over 0.149.0–0.159.0, both browsers: 1,404 passed, 4 skipped, 12 failed — 11 of the 13 known failures, plus 43.90 on Firefox, fixed here.
+
+### 0.157.0 -- Correction: slowed playback without the rumble
+
+* The audition's time-stretch runs in two bands split at 300 Hz: long grains with a wide search below, short grains above (after Driedger, Müller & Ewert, IEEE SPL 2014). At 50 % on Fledermaus the 60–120 Hz rumble goes from +8.6 to +1.2 dB, bass tones stay clean, and attacks come out 4.3 ms early instead of 8.4. Costs: 80 Hz attacks 19 ms early (8 before), faint fragments near hard edges, the worklet's copy of the audio doubles. 100 % is unchanged. Measurements and ruling: working-docs design-2026-11-30-two-band-stretch.md.
+* Testing: 60.1 pins the burst times and the edge fragments' measured level; specs 43 and 60 pass (91, Chromium).
+
+### 0.155.0 -- Correction: clicks follow the music's level
+
+* In Clicks, each click's level follows half the music's level change in dB over the 0.3 s around its tick, never below −12 dB of the track level; the balance slider still sets the mix. On Fledermaus's 2,446 ticks the loudest 5 % had the click under the music (−0.7 dB at p5); now +5.6 dB.
+* Testing: 43.88 new; spec 43 passes (87, Chromium).
+
+### 0.153.0 -- Correction: settings remembered across reloads
+
+* Correction mode remembers its settings across reloads: lanes and their sizes, spectrogram and onset detector, snap, score zoom, balance and Synth / Clicks, reach, bend, and the auto switches. Playback speed is not remembered. A stored value that fails its check keeps the default.
+* "Reset settings", under the side panel's fieldsets, restores every default and forgets the stored settings, reopening the session on the same page; alignment edits are untouched. It waits while fixes wait for Re-align.
+* Testing: 43.87 new; specs 42 and 43 pass (129, Chromium).
+
+### 0.151.0 -- Correction: a waveform switch
+
+* Lanes → Waveform turns the recording's waveform lane off and on (remembered). Off, the strip keeps its height and the spectrogram and onset lanes take the room; the score and the ticks do not move.
+* Testing: 42.43 new; 43.59 waits a frame before counting ghost ticks (it read zero in 1 of 4 runs); specs 42 and 43 pass (128, Chromium).
+
+### 0.149.0 -- Correction: working at the page end
+
+* Working on a tick during playback (a press, a click on it or its note, a marquee, an edit key, a fix's replay) holds that playback: the page no longer turns, the selection stays where you put it, and playback stops at the page end. Auto-page stays on; the next play you start releases the hold.
+* Playback → Run-on (off, 1, 2, or 5 s; default 2 s, remembered): when the page does not turn, playback runs on this far past the page end for context, then stops back at it. The strip makes room for it, and a grey veil marks it whenever the page will not turn.
+* Testing: 43.85 and 43.86 new; 43.32 runs without the run-on; specs 42 and 43 pass (127, Chromium).
+
 ### 0.147.0 -- Score alignment: a lead-in for the first note
 
 * The score pass puts 3 s of silence before the synthesised score and lets the score's alignment start anywhere within it (a subsequence DTW with the score's entry free, the reference span consumed in full), so the first note no longer lands in the quiet head that the open-ends span keeps on purpose. Against ground truth: Fledermaus VPO-2022's first note −2.0 s → +78 ms; on 57 (n)ASAP piano performances the first note moves from a median 0.86 s early (45 of 57 early) to 0.00 s, and the first five onsets' error from 135 to 73 ms; the rest of each piece is unchanged.

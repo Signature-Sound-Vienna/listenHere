@@ -1067,6 +1067,192 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect((await fixState(page)).pageOnly).toBe(true);
   });
 
+  test('43.85 a tick press during Auto-page playback holds that playback: the page does not turn, the selection stays, playback runs on past the page end and stops back at it; the next play releases the hold', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await expect(page.locator('#fix-auto-page')).toBeChecked();
+    await page.selectOption('#fix-run-on', '1');
+    let st = await fixState(page);
+    expect(st.runOnSec).toBe(1);
+    expect(st.playHeld).toBe(false);
+    expect(st.runOnBand).toBeNull(); // Auto-page on, unheld: no veil
+    const win = st.pageWindow;
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, win.endT - 0.6);
+    // Once the follower has the page's last onsets selected, press and release
+    // the selected tick (no move): a click-select.
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.aud.time > t, win.endT - 0.45);
+    st = await fixState(page);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    await page.mouse.click(box.x + st.selTickX, box.y + box.height / 2);
+    st = await fixState(page);
+    const sel = st.selGroup;
+    expect(st.playHeld).toBe(true);
+    // The veil shows the hold (painted on the next frame).
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand !== null);
+    // Track the furthest playback position until it stops by itself.
+    const maxT = await page.evaluate(async () => {
+      const f = () => (window as any)._listenTest.fix;
+      let m = 0;
+      const t0 = performance.now();
+      while (f().aud.playing && performance.now() - t0 < 15_000) {
+        m = Math.max(m, f().aud.time);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return m;
+    });
+    st = await fixState(page);
+    expect(st.aud.playing).toBe(false);
+    expect(st.page).toBe(1); // never turned
+    expect(st.selGroup).toBe(sel); // the follower left the selection alone
+    expect(maxT).toBeGreaterThan(win.endT + 0.7); // it ran on…
+    expect(maxT).toBeLessThan(win.endT + 1.3);
+    expect(Math.abs(st.aud.time - win.endT)).toBeLessThan(0.05); // …and stopped back at the end
+    // Space: a play the user starts is not held, and Auto-page turns the page.
+    await page.keyboard.press('Space');
+    st = await fixState(page);
+    expect(st.playHeld).toBe(false);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 2, undefined, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.86 the run-on: the strip makes room for it past the page end, the veil marks it whenever the page will not turn, off clamps at the page end at once, and the choice is remembered across a reload', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    expect(st.runOnSec).toBe(2); // the default
+    const win = st.pageWindow;
+    expect(st.stripWindow.t1).toBeGreaterThanOrEqual(win.endT + 2);
+    // Auto-page off: the page will not turn, so the veil is up without a hold.
+    await page.click('#fix-auto-page');
+    st = await fixState(page);
+    expect(st.playHeld).toBe(false);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand !== null);
+    // Off: no veil, and playback stops at the page end itself.
+    await page.selectOption('#fix-run-on', '0');
+    st = await fixState(page);
+    expect(st.runOnSec).toBe(0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.runOnBand === null);
+    const maxT = await page.evaluate(async (t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      const f = () => (window as any)._listenTest.fix;
+      ct.seek(t);
+      ct.play();
+      let m = 0;
+      const t0 = performance.now();
+      while (f().aud.playing && performance.now() - t0 < 15_000) {
+        m = Math.max(m, f().aud.time);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return m;
+    }, win.endT - 0.4);
+    expect(maxT).toBeLessThan(win.endT + 0.15);
+    st = await fixState(page);
+    expect(st.page).toBe(1);
+    // Remembered through a fresh load.
+    await page.selectOption('#fix-run-on', '5');
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await expect(page.locator('#fix-run-on')).toHaveValue('5');
+    expect((await fixState(page)).runOnSec).toBe(5);
+  });
+
+  test('43.87 the correction settings survive a reload (a stored value that fails its check keeps the default); Reset settings restores every default, forgets the stored ones, and keeps the page; it waits while fixes wait for Re-align', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    let st = await fixState(page);
+    expect(st.prefsTaken).toBe(0);
+    // Change one of each kind: a lane, a select, a sticky Infinity, a switch,
+    // and two settings that keep their own older keys.
+    await page.click('#fix-lane-onset');
+    await page.selectOption('#fix-spec-nfft', '4096');
+    await page.selectOption('#fix-horizon', 'Infinity');
+    await page.click('#fix-snap-onsets');
+    await page.click('#fix-auto-page');
+    await page.selectOption('#fix-run-on', '5');
+    await page.waitForFunction(
+      () => {
+        const p = (window as any)._listenTest.fix.prefsStored;
+        return p?.specCfg?.nFft === 4096 && p.snapOnsets === false && p.horizonSec === null;
+      },
+    );
+    st = await fixState(page);
+    expect(st.prefsStored).toMatchObject({ v: 1, laneOnset: false, snapOnsets: false, horizonSec: null });
+    expect(st.prefsStored).not.toHaveProperty('speed');
+    // A hand-damaged entry: the bad field keeps its default, the rest are taken.
+    await page.evaluate(() => {
+      const k = 'listenHere_fixPrefs';
+      const o = JSON.parse(localStorage.getItem(k)!);
+      o.bendSec = 99;
+      localStorage.setItem(k, JSON.stringify(o));
+    });
+    // Reload.
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    st = await fixState(page);
+    expect(st.laneOnset).toBe(false);
+    expect(st.horizonSec).toBe(Infinity);
+    expect(st.bendSec).toBe(0.6); // 99 failed its check
+    await expect(page.locator('#fix-spec-nfft')).toHaveValue('4096');
+    await expect(page.locator('#fix-snap-onsets')).not.toBeChecked();
+    await expect(page.locator('#fix-auto-page')).not.toBeChecked();
+    await expect(page.locator('#fix-run-on')).toHaveValue('5');
+    // Reset, from page 2: the defaults, nothing stored but the defaults, same page.
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 2);
+    await page.click('#fix-reset-prefs');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastReset !== null, undefined, {
+      timeout: 30_000,
+    });
+    await page.waitForFunction(() => (window as any)._listenTest.fix.ticksOnPage > 0);
+    st = await fixState(page);
+    expect(st.page).toBe(2);
+    expect(st.laneOnset).toBe(true);
+    expect(st.horizonSec).toBe(30);
+    expect(st.runOnSec).toBe(2);
+    expect(st.pageOnly).toBe(false);
+    await expect(page.locator('#fix-spec-nfft')).toHaveValue('2048');
+    await expect(page.locator('#fix-snap-onsets')).toBeChecked();
+    expect(st.prefsStored).toMatchObject({ laneOnset: true, horizonSec: 30, specCfg: { nFft: 2048 } });
+    expect(
+      await page.evaluate(() => ['fix-auto-page', 'fix-run-on'].map((k) => localStorage.getItem(k))),
+    ).toEqual([null, null]);
+    // A fix waiting for Re-align: Reset refuses rather than refill it.
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.click('#fix-auto-realign');
+    for (let k = 0; k < 2; k++) await page.click('.fix-onset-next');
+    await dragSelectedTick(page, 40);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.pending.length === 1);
+    const resetAt = (await fixState(page)).lastReset.at;
+    await page.click('#fix-reset-prefs');
+    st = await fixState(page);
+    expect(st.active).toBe(true);
+    expect(st.lastReset.at).toBe(resetAt);
+    expect(st.pending).toHaveLength(1);
+    expect(st.lastAnnounce).toMatch(/Re-align the pending fixes first/);
+  });
+
   test('43.22 a drag beside an existing anchor still remaps the dragged event\'s own offset', async ({
     page,
   }) => {
@@ -1320,6 +1506,47 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     await expect(page.locator('.fix-balance input[type="range"]')).toHaveValue('100');
     await page.click('#fix-ear-synth'); // leave the module state as the other tests expect
     await page.locator('.fix-balance input[type="range"]').fill('0');
+  });
+
+  test('43.88 Clicks: each click\'s level follows half the music\'s level change in dB around its tick (never below −12 dB of the track level, never past 0.9), and the click track carries exactly that level', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-ear-clicks');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.aud?.clickCount > 0);
+    const st = await fixState(page);
+    const ts: number[] = st.pageTicks
+      .map((p: any) => p.t)
+      .filter((t: number) => Number.isFinite(t))
+      .sort((a: number, b: number) => a - b);
+    // Isolated ticks: no other click within 0.1 s, so each stroke's peak is its own.
+    const isolated = ts.filter(
+      (t, k) => (k === 0 || t - ts[k - 1] > 0.1) && (k === ts.length - 1 || ts[k + 1] - t > 0.1),
+    );
+    expect(isolated.length).toBeGreaterThan(2);
+    const rows = await page.evaluate((times) => {
+      const c = (window as any)._listenTest.fixCtl;
+      return times.map((t: number) => {
+        const g = c.clickGainAt(t);
+        const local = c.channelRms(0, Math.max(0, t - 0.15), t + 0.15);
+        const peak = Math.max(...c.channelSlice(1, t, t + 0.08).map(Math.abs));
+        return { t, base: g.base, ref: g.ref, at: g.at, local, peak };
+      });
+    }, isolated);
+    for (const r of rows) {
+      const expected = Math.min(0.9, r.base * Math.max(0.25, Math.sqrt(r.local / r.ref)));
+      // The app's local level is frame-based; the probe's is sample-exact.
+      expect(Math.abs(r.at / expected - 1), `gain at ${r.t}`).toBeLessThan(0.08);
+      expect(Math.abs(r.peak / r.at - 1), `click track at ${r.t}`).toBeLessThan(0.03);
+    }
+    // Louder music around a tick, louder click: the order of the two agrees.
+    const byLocal = [...rows].sort((a, b) => a.local - b.local);
+    const lo = byLocal[0];
+    const hi = byLocal[byLocal.length - 1];
+    if (hi.local > lo.local * 1.2) expect(hi.at).toBeGreaterThan(lo.at);
   });
 
   test('43.82 with a score the onset menu moves only the lanes and the snap targets: the onset lane is recomputed at the new hop, the spectrogram kept, and the tick set stays the score\'s', async ({
@@ -1728,10 +1955,25 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     const x1 = Math.min(xb + 10, (xb + gapAfter) / 2);
     const box = (await page.locator('.fix-ticks').boundingBox())!;
     const y = box.y + box.height / 2;
-    await page.mouse.move(box.x + x0, y);
+    // The PRESS must miss every tick's hit window (TICK_HIT_PX = 8: a tick
+    // under 9 px away takes it). Firefox delivers mouse events at whole pixels:
+    // a press midway between ticks 18.8 px apart, 9.4 px from each, arrived
+    // 8.6 px from one and grabbed it (43.32 on Firefox since 2026-11-13). So
+    // the marquee starts in the WIDER of the two outer gaps (it selects the
+    // same ticks dragged either way), at the whole pixel there farthest from
+    // every tick, and says so plainly when none clears the window.
+    const clearance = (cx: number) => Math.min(...xs.map((x) => Math.abs(cx - box.x - x)));
+    const leftWide = xa - gapBefore >= gapAfter - xb;
+    const mid = Math.round(box.x + (leftWide ? x0 : x1));
+    const press = [mid - 1, mid, mid + 1].sort((a, b) => clearance(b) - clearance(a))[0];
+    if (clearance(press) < 9.05) {
+      throw new Error(`marqueeSelect: no pixel beside ticks ${fromIx}–${toIx} clears the tick hit window`);
+    }
+    const release = box.x + (leftWide ? x1 : x0);
+    await page.mouse.move(press, y);
     await page.mouse.down();
-    await page.mouse.move(box.x + (x0 + x1) / 2, y, { steps: 3 });
-    await page.mouse.move(box.x + x1, y, { steps: 3 });
+    await page.mouse.move((press + release) / 2, y, { steps: 3 });
+    await page.mouse.move(release, y, { steps: 3 });
     await page.mouse.up();
   }
 
@@ -1742,6 +1984,9 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     await installWorkerStub(page);
     await enterFix(page);
     await waitLoopReady(page);
+    // No run-on room: on this short fixture page its 2 s would pack the ticks
+    // closer than the hit radius, and the marquee's start would land on one.
+    await page.selectOption('#fix-run-on', '0');
     for (let k = 0; k < 5; k++) await page.click('.fix-onset-next');
     let st = await fixState(page);
     const sel = st.selGroup;
@@ -1839,6 +2084,137 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect(st.corrections.anchors[0].t).toBeCloseTo(targets[0], 6);
     expect(st.lastBatch).toMatchObject({ requested: 1, moved: 1 });
     await expect(page.locator('#undo-btn')).toHaveText('Undo: alignment anchor');
+  });
+
+  test('43.89 Distribute (D): the ticks between the selection\'s first and last go to a constant tempo in score time; free ends are pinned (approve), the moved ticks anchored as distributed (kind drag + flag, saved so); one undo step, exact; redo keeps the flag; Enter promotes one', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay'); // the replay's follower would move the selection
+    await page.selectOption('#fix-run-on', '0'); // room for the marquee on this short page
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    const checksum0 = await refChecksum(page);
+    await marqueeSelect(page, sel, sel + 4);
+    expect((await fixState(page)).multiSel).toEqual([sel, sel + 1, sel + 2, sel + 3, sel + 4]);
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastDistribute !== null);
+    st = await fixState(page);
+    expect(st.lastDistribute).toMatchObject({ lo: sel, hi: sel + 4, moved: 3, splits: 0, pinned: 2, degenerate: 0 });
+    const anchors = st.corrections.anchors;
+    expect(anchors.map((a: any) => [a.kind, !!a.distributed])).toEqual([
+      ['approve', false],
+      ['drag', true],
+      ['drag', true],
+      ['drag', true],
+      ['approve', false],
+    ]);
+    // Constant tempo: every tick on the straight line through the ends in (q, t).
+    const [A, B] = [anchors[0], anchors[4]];
+    for (const a of anchors) {
+      expect(a.t, `anchor ${a.i}`).toBeCloseTo(A.t + ((a.q - A.q) * (B.t - A.t)) / (B.q - A.q), 9);
+    }
+    // The tables agree, every note in the span keeps a positive length, and the
+    // saved record carries the flag on a kind older versions read.
+    const tbl = await page.evaluate(([i0, i1]) => {
+      const sc = (window as any)._listenTest.session.scoreAlignment;
+      const out = [];
+      for (let e = i0; e <= i1; e++) out.push({ on: sc.ref_onset[e], off: sc.ref_offset[e] });
+      return out;
+    }, [A.i, B.i]);
+    for (const a of anchors) expect(tbl[a.i - A.i].on).toBeCloseTo(a.t, 9);
+    for (const r of tbl) expect(r.off).toBeGreaterThan(r.on);
+    const saved = await page.evaluate(() => (window as any)._listenTest.alignmentJSON.header.corrections.anchors);
+    expect(saved.filter((a: any) => a.distributed).map((a: any) => a.kind)).toEqual(['drag', 'drag', 'drag']);
+    await expect(page.locator('#undo-btn')).toHaveText('Undo: distribute onsets (5)');
+    // One undo step restores the tables exactly and takes every anchor off.
+    await page.click('#undo-btn');
+    st = await fixState(page);
+    expect(st.corrections.anchors).toEqual([]);
+    expect(await refChecksum(page)).toEqual(checksum0);
+    // Redo: the same times, the flags back.
+    await page.click('#redo-btn');
+    st = await fixState(page);
+    expect(st.corrections.anchors.map((a: any) => [a.kind, !!a.distributed, a.t])).toEqual(
+      anchors.map((a: any) => [a.kind, !!a.distributed, a.t]),
+    );
+    // Enter on a distributed tick promotes it where it stands; Enter again unanchors.
+    await page.keyboard.press('Escape');
+    st = await fixState(page);
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const tick = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + tick.x, box.y + box.height / 2);
+    expect((await fixState(page)).selGroup).toBe(sel + 2);
+    const iMid = anchors[2].i;
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    const promoted = st.corrections.anchors.find((a: any) => a.i === iMid);
+    expect(promoted).toMatchObject({ kind: 'approve', t: anchors[2].t });
+    expect(promoted.distributed).toBeUndefined();
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    expect(st.corrections.anchors.find((a: any) => a.i === iMid)).toBeUndefined();
+  });
+
+  test('43.90 Distribute: an ordinary anchor inside the span stays and splits it; a gap inside, a two-tick selection, and audio-to-audio correction are refused', async ({
+    page,
+  }) => {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.click('#fix-auto-replay');
+    await page.selectOption('#fix-run-on', '0');
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    // Anchor the middle tick where it stands (Enter), then distribute around it.
+    const box = (await page.locator('.fix-ticks').boundingBox())!;
+    const y = box.y + box.height / 2;
+    const mid = st.pageTicks.find((p: any) => p.ix === sel + 2);
+    await page.mouse.click(box.x + mid.x, y);
+    await page.keyboard.press('Enter');
+    st = await fixState(page);
+    const fixedA = st.corrections.anchors[0];
+    expect(fixedA.kind).toBe('approve');
+    await marqueeSelect(page, sel, sel + 4);
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.lastDistribute !== null);
+    st = await fixState(page);
+    expect(st.lastDistribute).toMatchObject({ moved: 2, splits: 1, pinned: 2 });
+    const an = st.corrections.anchors;
+    const kept = an.find((a: any) => a.i === fixedA.i);
+    expect(kept).toEqual(fixedA); // untouched, not flagged
+    // Each half at its own constant tempo.
+    const line = (a: any, b: any, q: number) => a.t + ((q - a.q) * (b.t - a.t)) / (b.q - a.q);
+    expect(an[1].t).toBeCloseTo(line(an[0], an[2], an[1].q), 9);
+    expect(an[3].t).toBeCloseTo(line(an[2], an[4], an[3].q), 9);
+    // Two ticks, nothing between: refused, nothing changes.
+    const before = JSON.stringify(st.corrections.anchors);
+    await page.keyboard.press('Escape');
+    await marqueeSelect(page, sel + 5, sel + 6);
+    await page.keyboard.press('d');
+    st = await fixState(page);
+    expect(st.lastAnnounce).toMatch(/at least one tick between/);
+    expect(JSON.stringify(st.corrections.anchors)).toBe(before);
+    // A gap inside: lay one from sel+6 to sel+7 (G), then select across it.
+    await page.keyboard.press('Escape');
+    const t6 = st.pageTicks.find((p: any) => p.ix === sel + 6);
+    await page.mouse.click(box.x + t6.x, y);
+    await page.keyboard.press('g');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.gapBands > 0 || (window as any)._listenTest.fix.corrections.gaps.length > 0);
+    await marqueeSelect(page, sel + 5, sel + 8);
+    await page.keyboard.press('d');
+    st = await fixState(page);
+    expect(st.lastAnnounce).toMatch(/unscored gap lies inside/);
+    // Audio-to-audio: the button is there but disabled.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.active);
+    await enterFixOn(page, TARGET_ROW);
+    await expect(page.locator('#fix-distribute-btn')).toBeDisabled();
   });
 
   test('43.33 the snap target can be the perceived attack instead of the detected onset — for the drag magnet and for S alike', async ({
@@ -3625,6 +4001,11 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
       if (p < n) {
         await page.keyboard.press('ArrowDown');
         await page.waitForFunction((pp) => (window as any)._listenTest.fix.page === pp, p + 1);
+        // The page number changes at once; the ghosts are drawn on the next
+        // frame. Read them after it (a flake: 1 in 4 runs read zero ghosts).
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        );
       }
     }
     for (let p = 0; p < n; p++) {
@@ -4023,6 +4404,628 @@ test.describe('43: alignment-correction fix mode (increment 3 — the loop)', ()
     expect(moved).toBeGreaterThan(0);
     expect(got.ann_src.dirty).toBe(true);
     expect(got.ann_none.dirty).toBe(false);
+  });
+
+  // --- The continuous score (0.161.0; student usability feedback, item 8) ---
+
+  /** Enter score↔ref correction with the audition ready, on the continuous
+   *  score, its screen drawn. */
+  async function enterContinuous(page: Page) {
+    await gotoFixMode(page);
+    await installWorkerStub(page);
+    await enterFix(page);
+    await waitLoopReady(page);
+    await page.selectOption('#fix-view-mode', 'scroll');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return (f.cont?.measures ?? 0) > 0 && f.ticksOnPage > 0;
+    });
+  }
+
+  /** The continuous view has stopped gliding. */
+  const viewSettled = (page: Page) =>
+    page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+
+  /** Start playback at `t` and wait until the view has caught the playhead. */
+  async function followFrom(page: Page, t: number) {
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), t);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      (t) => {
+        const f = (window as any)._listenTest.fix;
+        return f.aud.playing && f.aud.time > t + 0.8 && !f.cont.gliding && Math.abs(f.cont.t - f.aud.time) < 0.1;
+      },
+      t,
+      { timeout: 15_000 },
+    );
+  }
+
+  test('43.91 the continuous score follows playback: the view glides to a playhead outside it, then the playhead stands at the middle of a window of unchanged width, the selection with it, and nothing turns; a play from the view\'s left half is waited for, not glided back to', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    let st = await fixState(page);
+    const span = st.cont.window.t1 - st.cont.window.t0;
+    expect(st.cont.window.t1).toBeLessThan(40); // 40 s is outside the opening view
+    await followFrom(page, 40);
+    st = await fixState(page);
+    expect(st.aud.playing).toBe(true);
+    expect(st.playHeld).toBe(false);
+    // The anchor is the playhead, at the middle of the window.
+    expect(Math.abs(st.cont.t - st.aud.time)).toBeLessThan(0.1);
+    expect((st.cont.window.t0 + st.cont.window.t1) / 2).toBeCloseTo(st.cont.t, 2);
+    expect(st.cont.window.t1 - st.cont.window.t0).toBeCloseTo(span, 3); // a fixed scale
+    expect(st.page).toBe(1);
+    expect(st.pageCount).toBe(1);
+    // The follower's selection is the sounding onset: at or just before the playhead.
+    expect(st.selT).toBeLessThanOrEqual(st.aud.time + 0.02);
+    expect(st.selT).toBeGreaterThan(st.cont.window.t0);
+    // It keeps moving with the playhead.
+    const t0 = st.cont.window.t0;
+    await page.waitForFunction((t0) => (window as any)._listenTest.fix.cont.window.t0 > t0 + 0.5, t0);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // A play from the view's left half: the view stands until the playhead
+    // reaches its middle, then goes with it.
+    st = await fixState(page);
+    const held = st.cont.window;
+    const from = held.t0 + span * 0.25;
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), from);
+    await page.keyboard.press('Space');
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.aud.time > t + 0.4, from);
+    st = await fixState(page);
+    expect(st.aud.time).toBeLessThan(st.cont.t); // still left of the middle
+    expect(st.cont.window.t0).toBeCloseTo(held.t0, 6); // and the view has not moved
+    expect(st.cont.gliding).toBe(false);
+    await page.waitForFunction((t0) => (window as any)._listenTest.fix.cont.window.t0 > t0 + 0.3, held.t0, {
+      timeout: 15_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.cont.t - st.aud.time)).toBeLessThan(0.1);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.92 the continuous score holds still when asked: a wheel scroll during playback, like any marker interaction, freezes the view, and playback stops as the playhead leaves by the right edge; the next play follows again; with Auto-page off the view never follows, playback stops at the right edge, and a play from outside the view starts at its left', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await followFrom(page, 40);
+    const strip = (await page.locator('.fix-strip').boundingBox())!;
+    await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2);
+    await page.mouse.wheel(-90, 0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.playHeld === true);
+    let st = await fixState(page);
+    const held = st.cont.window;
+    expect(st.aud.playing).toBe(true);
+    expect(st.aud.time).toBeLessThan(held.t1); // the playhead is still in the view
+    // Playback runs on to the view's right edge and stops there; the view stood.
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 20_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - held.t1)).toBeLessThan(0.08);
+    expect(st.cont.window.t0).toBeCloseTo(held.t0, 6);
+    expect(st.page).toBe(1);
+    // A play the user starts is not held: the view follows again.
+    await page.keyboard.press('Space');
+    await page.waitForFunction((t0) => (window as any)._listenTest.fix.cont.window.t0 > t0 + 0.5, held.t0, {
+      timeout: 15_000,
+    });
+    st = await fixState(page);
+    expect(st.playHeld).toBe(false);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // A tick click is a marker interaction too.
+    await followFrom(page, 80);
+    st = await fixState(page);
+    const ticks = (await page.locator('.fix-ticks').boundingBox())!;
+    await page.mouse.click(ticks.x + st.selTickX, ticks.y + ticks.height / 2);
+    st = await fixState(page);
+    expect(st.playHeld).toBe(true);
+    const held2 = st.cont.window;
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 20_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - held2.t1)).toBeLessThan(0.08);
+    expect(st.cont.window.t0).toBeCloseTo(held2.t0, 6);
+
+    // Auto-page off: the view is the user's to move.
+    await page.click('#fix-auto-page');
+    await expect(page.locator('#fix-auto-page')).not.toBeChecked();
+    st = await fixState(page);
+    const w = st.cont.window;
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, w.t1 - 0.7);
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 15_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - w.t1)).toBeLessThan(0.08);
+    expect(st.cont.window.t0).toBeCloseTo(w.t0, 6);
+    // The playhead now stands at the edge: a play starts over at the view's left.
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.aud.playing);
+    st = await fixState(page);
+    expect(st.aud.time).toBeGreaterThanOrEqual(w.t0 - 0.01);
+    expect(st.aud.time).toBeLessThan(w.t0 + 0.5);
+    expect(st.cont.window.t0).toBeCloseTo(w.t0, 6);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.93 moving about the continuous score: the transport\'s page arrows step one view less a bar, forward and back, landing the selection on the new view\'s first onset; Home and End go to the first and last bar; a selection stepped past the edge brings the view along; A selects the ticks in view; a wheel moves the view by its own pixels', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    let st = await fixState(page);
+    const span = st.cont.window.t1 - st.cont.window.t0;
+    // Start mid-piece, clear of either end.
+    await page.fill('#fix-page-input', '20');
+    await page.press('#fix-page-input', 'Enter');
+    await viewSettled(page);
+    st = await fixState(page);
+    const w0 = st.cont.window;
+
+    await page.click('#skip-end');
+    await viewSettled(page);
+    st = await fixState(page);
+    expect(st.cont.lastStep.dir).toBe(1);
+    expect(st.cont.window.t0).toBeCloseTo(st.cont.lastStep.to, 1);
+    expect(st.cont.window.t1 - st.cont.window.t0).toBeCloseTo(span, 3);
+    // On, but by less than a view: the last bar of the old view is in the new.
+    expect(st.cont.window.t0).toBeGreaterThan(w0.t0 + span * 0.2);
+    expect(st.cont.window.t0).toBeLessThan(w0.t1);
+    // The selection landed on the new view's first onset, the playhead its run-up before it.
+    expect(st.selT).toBeGreaterThan(st.cont.window.t0);
+    expect(st.selT).toBeLessThan(st.cont.window.t0 + span / 3);
+    expect(st.aud.time).toBeGreaterThanOrEqual(st.cont.window.t0);
+    expect(st.aud.time).toBeLessThan(st.selT);
+    const w1 = st.cont.window;
+
+    await page.click('#skip-back');
+    await viewSettled(page);
+    st = await fixState(page);
+    expect(st.cont.lastStep.dir).toBe(-1);
+    expect(st.cont.window.t0).toBeLessThan(w1.t0 - span * 0.2);
+    expect(st.cont.window.t1).toBeGreaterThan(w1.t0); // the first bar of the old view is in the new
+    expect(st.selT).toBeGreaterThan(st.cont.window.t0);
+
+    // Home / End: the first and last bar.
+    const lastBar = (await page.locator('.fix-page-total').textContent())!.replace(/\D/g, '');
+    await page.keyboard.press('End');
+    await viewSettled(page);
+    await expect(page.locator('#fix-page-input')).toHaveValue(lastBar);
+    st = await fixState(page);
+    expect(st.selT).toBeGreaterThan(st.cont.window.t0);
+    expect(st.selT).toBeLessThan(st.cont.window.t1);
+    await page.keyboard.press('Home');
+    await viewSettled(page);
+    st = await fixState(page);
+    expect(st.selGroup).toBe(0);
+    await expect(page.locator('#fix-page-input')).toHaveValue('0'); // the fixture's upbeat bar
+    // The first onset stands near the view's left, its run-up inside the view.
+    expect(st.cont.window.t0).toBeGreaterThanOrEqual(0);
+    expect(st.cont.window.t0).toBeLessThan(st.selT);
+    expect(st.selT).toBeLessThan(st.cont.window.t0 + span / 3);
+
+    // Arrow keys walk the onsets; past the edge, the view comes along.
+    const before = st.cont.window.t0;
+    for (let n = 0; n < 60; n++) await page.keyboard.press('ArrowRight');
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    await viewSettled(page);
+    st = await fixState(page);
+    expect(st.selGroup).toBe(60);
+    expect(st.cont.window.t0).toBeGreaterThan(before);
+    expect(st.selT).toBeGreaterThan(st.cont.window.t0);
+    expect(st.selT).toBeLessThan(st.cont.window.t1);
+
+    // A: the ticks in view, not the piece's.
+    await page.keyboard.press('KeyA');
+    st = await fixState(page);
+    const inView = st.pageTicks.filter(
+      (t: { t: number }) => t.t >= st.cont.window.t0 && t.t <= st.cont.window.t1,
+    );
+    expect(inView.length).toBeGreaterThan(1);
+    expect(st.multiSel).toEqual(inView.map((t: { ix: number }) => t.ix));
+    expect(st.multiSel.length).toBeLessThan(st.groupCount / 4);
+    await page.keyboard.press('KeyA'); // again: none
+    expect((await fixState(page)).multiSel).toEqual([]);
+
+    // A wheel over the score moves the view by the wheel's own pixels.
+    const score = (await page.locator('.fix-score').boundingBox())!;
+    await page.mouse.move(score.x + score.width / 2, score.y + score.height / 2);
+    st = await fixState(page);
+    const at = st.cont.t;
+    await page.mouse.wheel(240, 0);
+    await page.waitForFunction((t) => (window as any)._listenTest.fix.cont.t > t, at);
+    st = await fixState(page);
+    expect(st.cont.t - at).toBeCloseTo(240 / st.cont.pps, 2);
+  });
+
+  test('43.94 a tick drag in the continuous score commits where it was dropped, at the strip\'s fixed scale, and the view does not move for it; undo puts the onset back', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await page.fill('#fix-page-input', '20');
+    await page.press('#fix-page-input', 'Enter');
+    await viewSettled(page);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+    await page.click('#fix-auto-replay'); // no replay: the view's stillness is the drag's own
+    let st = await fixState(page);
+    const sel = st.selGroup;
+    const t0 = st.selT;
+    const win = st.cont.window;
+    const sum0 = await refChecksum(page);
+    await page.keyboard.down('Alt'); // no magnet
+    await dragSelectedTick(page, 14);
+    await page.keyboard.up('Alt');
+    // The dragged tick stood at the view's left edge, where a selection from
+    // elsewhere would bring the view along: give a glide the time to show.
+    await page.waitForTimeout(450);
+    st = await fixState(page);
+    expect(st.cont.gliding).toBe(false);
+    expect(st.selGroup).toBe(sel);
+    expect(st.corrections.anchors).toHaveLength(1);
+    // 14 px at pps (Firefox delivers whole pixels: a pixel either way).
+    expect(Math.abs((st.selT - t0) * st.cont.pps - 14)).toBeLessThan(1.6);
+    expect(st.cont.window.t0).toBeCloseTo(win.t0, 6);
+    expect(st.cont.window.t1).toBeCloseTo(win.t1, 6);
+    expect(st.page).toBe(1);
+    await page.click('#undo-btn');
+    await page.waitForFunction(
+      () => (window as any)._listenTest.fix.corrections.anchors.length === 0,
+    );
+    expect(await refChecksum(page)).toEqual(sum0);
+    expect((await fixState(page)).selT).toBeCloseTo(t0, 6);
+  });
+
+  test('43.95 Keep notes in view: on a continuous score zoomed past its pane, a selection whose notes are out of view glides the score up or down to them, the highest note first; off, the score stays where it was scrolled; a hand scroll during playback suspends it until the next Play; the page view obeys the same switch, gliding to the notes too; remembered', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await expect(page.locator('#fix-note-follow')).toBeChecked();
+    await page.selectOption('#fix-score-zoom', '300');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.scale > 2.9);
+    const geo = () =>
+      page.evaluate(() => {
+        const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+        return { top: sc.scrollTop, h: sc.clientHeight, max: sc.scrollHeight - sc.clientHeight };
+      });
+    const still = (page: Page) =>
+      page.waitForFunction(() => !(window as any)._listenTest.fix.cont.vGliding);
+    const score = (await page.locator('.fix-score').boundingBox())!;
+    const over = { x: score.x + score.width * 0.6, y: score.y + score.height / 2 };
+    const toBottom = async () => {
+      await page.mouse.move(over.x, over.y);
+      await page.mouse.wheel(0, 5000);
+      await page.waitForFunction(() => {
+        const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+        return sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1.5;
+      });
+    };
+    let g = await geo();
+    expect(g.max).toBeGreaterThan(250);
+    // Scrolled to the bottom by hand, the next onsets' notes are above the
+    // pane: each selection brings the score to its notes.
+    await toBottom();
+    let moved = 0;
+    for (let k = 0; k < 6; k++) {
+      const before = (await geo()).top;
+      await page.click('.fix-onset-next');
+      await still(page);
+      const st = await fixState(page);
+      g = await geo();
+      if (Math.abs(g.top - before) > 1.5) moved++;
+      const y = st.cont.selY;
+      // The highest note is in view, and the lowest too where the chord fits.
+      expect(y.top).toBeGreaterThanOrEqual(g.top - 1.5);
+      expect(y.top).toBeLessThanOrEqual(g.top + g.h);
+      if (y.bottom - y.top + 48 <= g.h) expect(y.bottom).toBeLessThanOrEqual(g.top + g.h + 1.5);
+    }
+    expect(moved).toBeGreaterThan(0);
+
+    // Off: the score stays where the hand left it.
+    await page.click('#fix-note-follow');
+    await expect(page.locator('#fix-note-follow')).not.toBeChecked();
+    expect((await fixState(page)).noteFollow).toBe(false);
+    await toBottom();
+    g = await geo();
+    for (let k = 0; k < 4; k++) await page.click('.fix-onset-next');
+    await page.waitForTimeout(300);
+    expect(Math.abs((await geo()).top - g.top)).toBeLessThan(1.5);
+    let prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('listenHere_fixPrefs')!));
+    expect(prefs.noteFollow).toBe(false);
+    // On again: at once, to the selection.
+    await page.click('#fix-note-follow');
+    await still(page);
+    let st = await fixState(page);
+    g = await geo();
+    expect(st.cont.selY.top).toBeGreaterThanOrEqual(g.top - 1.5);
+    expect(g.top).toBeLessThan(g.max - 1.5);
+
+    // Playing, a hand on the score suspends the chase; the next Play resumes it.
+    await followFrom(page, 20);
+    await toBottom();
+    st = await fixState(page);
+    expect(st.noteFollowHeld).toBe(true);
+    expect(st.playHeld).toBe(false); // up-and-down is not a hold of the view
+    const sel = st.selGroup;
+    await page.waitForFunction((s) => (window as any)._listenTest.fix.selGroup > s + 2, sel, {
+      timeout: 15_000,
+    });
+    g = await geo();
+    expect(Math.abs(g.top - g.max)).toBeLessThan(1.5);
+    expect((await fixState(page)).aud.playing).toBe(true);
+    await page.keyboard.press('Space'); // pause
+    await page.keyboard.press('Space'); // play
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+      return f.aud.playing && !f.noteFollowHeld && sc.scrollTop < sc.scrollHeight - sc.clientHeight - 20;
+    }, undefined, { timeout: 15_000 });
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // The page view obeys the same switch.
+    await page.selectOption('#fix-view-mode', 'page');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return f.cont === null && f.pageCount > 1 && f.ticksOnPage > 0;
+    });
+    await expect(page.locator('#fix-score-zoom')).toHaveValue('300');
+    const noteInPane = () =>
+      page.evaluate(() => {
+        const sc = (document.querySelector('.fix-score-scroll') as HTMLElement).getBoundingClientRect();
+        const n = document.querySelector('.fix-score-svg .fix-note-sel')!.getBoundingClientRect();
+        return n.left >= sc.left - 1 && n.right <= sc.right + 1 && n.top >= sc.top - 1 && n.bottom <= sc.bottom + 1;
+      });
+    // Scroll the selected note out of the pane, sideways: to the far end from it.
+    const away = () =>
+      page.evaluate(() => {
+        const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+        const r = sc.getBoundingClientRect();
+        const n = document.querySelector('.fix-score-svg .fix-note-sel')!.getBoundingClientRect();
+        const x = n.left - r.left + sc.scrollLeft;
+        sc.scrollLeft = x < sc.scrollWidth / 2 ? sc.scrollWidth : 0;
+        return { left: sc.scrollLeft, top: sc.scrollTop };
+      });
+    await page.keyboard.press('Home');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.page === 1);
+    await away();
+    expect(await noteInPane()).toBe(false);
+    // On: the score goes to the notes — in a glide, not a cut.
+    await page.evaluate(() => {
+      const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+      (window as any).__lefts = [];
+      sc.addEventListener('scroll', () => (window as any).__lefts.push(Math.round(sc.scrollLeft)));
+    });
+    await page.click('.fix-onset-next');
+    await page.waitForFunction(() => {
+      const f = (window as any)._listenTest.fix;
+      return !f.scoreGliding && (window as any).__lefts.length > 0;
+    });
+    expect(await noteInPane()).toBe(true);
+    const lefts: number[] = await page.evaluate(() => (window as any).__lefts);
+    expect(new Set(lefts).size).toBeGreaterThan(2);
+    await page.click('#fix-note-follow'); // off
+    const c = await away();
+    expect(await noteInPane()).toBe(false);
+    await page.click('.fix-onset-prev');
+    await page.waitForTimeout(150);
+    const after = await page.evaluate(() => {
+      const sc = document.querySelector('.fix-score-scroll') as HTMLElement;
+      return { left: sc.scrollLeft, top: sc.scrollTop };
+    });
+    expect(after).toEqual(c);
+    expect(await noteInPane()).toBe(false);
+  });
+
+  test('43.96 a section picked in the continuous score while the view is held, or with Auto-page off, goes there and plays on: the jump is not read as the playhead leaving by the right edge; the hold still stops playback at the new view\'s edge', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    const inView = () =>
+      page.waitForFunction(
+        () => {
+          const f = (window as any)._listenTest.fix;
+          const w = f.cont.window;
+          return !f.cont.gliding && f.aud.time > w.t0 && f.aud.time < w.t1 && f.selT > w.t0 && f.selT < w.t1;
+        },
+        undefined,
+        { timeout: 10_000 },
+      );
+    // Held by a wheel over the strip, playing: a later section.
+    await followFrom(page, 20);
+    const strip = (await page.locator('.fix-strip').boundingBox())!;
+    await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2);
+    await page.mouse.wheel(-60, 0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.playHeld === true);
+    await page.selectOption('#fix-section', '2');
+    await inView();
+    let st = await fixState(page);
+    expect(st.lastSectionJump.name).toBe('A2');
+    expect(st.aud.playing).toBe(true);
+    expect(st.aud.time).toBeGreaterThan(160); // at the section, not back at the old view's edge
+    expect(st.playHeld).toBe(true);
+    // Still held: playback stops at the NEW view's right edge.
+    const held = st.cont.window;
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 20_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - held.t1)).toBeLessThan(0.08);
+    expect(st.cont.window.t0).toBeCloseTo(held.t0, 6);
+
+    // Auto-page off: paused, back to the first section; playing, on to the second.
+    await page.click('#fix-auto-page');
+    await page.selectOption('#fix-section', '0');
+    await inView();
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.aud.playing);
+    await page.selectOption('#fix-section', '1');
+    await inView();
+    st = await fixState(page);
+    expect(st.lastSectionJump.name).toBe('B');
+    expect(st.aud.playing).toBe(true);
+    expect(st.aud.time).toBeGreaterThan(90);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  // --- Autopaging (0.163.0): Follow: Page ---
+
+  /** Playing, watch frame by frame until the next page move has landed: how
+   *  far the view drifted before it, how many frames the move took, and
+   *  whether the playhead ever left what is in view. */
+  const nextPageMove = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<any>((resolve, reject) => {
+          const T = (window as any)._listenTest;
+          const c0 = T.fix.cont;
+          const v0 = { ...c0.view };
+          const n0 = c0.pages;
+          const start = performance.now();
+          let drift = 0;
+          let glideFrames = 0;
+          let playheadOut = 0;
+          const step = () => {
+            const c = T.fix.cont;
+            if (performance.now() - start > 25_000) return reject(new Error('no page move in 25 s'));
+            if (!T.fix.aud.playing) return reject(new Error('playback stopped'));
+            const pos = T.fixCtl.pos();
+            if (c.pages === n0) drift = Math.max(drift, Math.abs(c.view.t0 - v0.t0), Math.abs(c.t - c0.t));
+            else if (c.gliding) glideFrames++;
+            else return resolve({ v0, drift, glideFrames, playheadOut, lp: c.lastPage, v1: { ...c.view }, pos });
+            if (pos < c.view.t0 - 0.05 || pos > c.view.t1 + 0.02) playheadOut++;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+
+  test('43.97 Follow: Page — the continuous view stands still while the playhead crosses it, then glides one step on as the playhead passes the end of the last bar wholly in view, never later than the view\'s right edge, that bar becoming the first; a playhead outside the view brings the view to it; with the score zoomed past the strip\'s scale, the view is the score\'s narrower stretch', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await page.selectOption('#fix-cont-follow', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.follow === 'page');
+    let st = await fixState(page);
+    expect(st.cont.view.t1).toBeLessThan(40); // 40 s is outside the opening view
+    // A play from outside the view: one move, to the playhead.
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.seek(40));
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => {
+        const f = (window as any)._listenTest.fix;
+        return f.aud.playing && f.cont.pages >= 1 && !f.cont.gliding;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    st = await fixState(page);
+    expect(st.aud.time).toBeGreaterThan(st.cont.view.t0);
+    expect(st.aud.time).toBeLessThan(st.cont.view.t0 + (st.cont.view.t1 - st.cont.view.t0) / 2);
+
+    // Two page moves in a row: still, then one glide, by the edge at the latest.
+    for (let i = 0; i < 2; i++) {
+      const m = await nextPageMove(page);
+      const span = m.v0.t1 - m.v0.t0;
+      expect(m.drift).toBeLessThan(1e-6); // the view stood still until the move
+      expect(m.glideFrames).toBeGreaterThanOrEqual(3); // animated, not a cut
+      expect(m.playheadOut).toBe(0);
+      expect(m.lp.from).toBeCloseTo(m.v0.t0, 3);
+      expect(m.lp.at).toBeLessThanOrEqual(m.v0.t1 + 0.03); // never past the edge
+      expect(m.lp.at).toBeGreaterThan(m.v0.t0 + span / 2); // but not early either
+      // The carried bar: it starts in the old view and is the new view's first.
+      expect(m.lp.to).toBeGreaterThan(m.v0.t0);
+      expect(m.lp.to).toBeLessThan(m.lp.at);
+      expect(m.v1.t0).toBeCloseTo(m.lp.to, 1);
+      expect(m.pos).toBeGreaterThan(m.v1.t0);
+      expect(m.pos).toBeLessThan(m.v1.t1); // (past the middle when the carried bar is long)
+    }
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // A strip of fixed seconds and the score zoomed to 300 % (the user's
+    // setting, 2026-12-01): the score shows far less than the strip, the view
+    // is the score's stretch, and paging keeps to ITS right edge.
+    await page.selectOption('#fix-cont-zoom', '20');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.secPerView === 20);
+    await page.selectOption('#fix-score-zoom', '300');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.scale > 2.9);
+    st = await fixState(page);
+    const stripSpan = st.cont.window.t1 - st.cont.window.t0;
+    expect(st.cont.view.t1 - st.cont.view.t0).toBeLessThan(stripSpan * 0.6);
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, st.cont.view.t0 + 0.5);
+    const z = await nextPageMove(page);
+    expect(z.v0.t1).toBeLessThan(st.cont.window.t1 - 1); // the strip's edge is further on
+    expect(z.lp.at).toBeLessThanOrEqual(z.v0.t1 + 0.03);
+    expect(z.playheadOut).toBe(0);
+    expect(z.v1.t0).toBeCloseTo(z.lp.to, 1);
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+  });
+
+  test('43.98 Follow: Page keeps the holds: a wheel over the strip during playback freezes the view and playback stops at its right edge with no page move; the next play pages again; with Auto-page off the view never pages and playback stops at its right edge', async ({
+    page,
+  }) => {
+    await enterContinuous(page);
+    await page.selectOption('#fix-cont-follow', 'page');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.cont.follow === 'page');
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.seek(40));
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => {
+        const f = (window as any)._listenTest.fix;
+        return f.aud.playing && f.cont.pages >= 1 && !f.cont.gliding;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const strip = (await page.locator('.fix-strip').boundingBox())!;
+    await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2);
+    await page.mouse.wheel(-90, 0);
+    await page.waitForFunction(() => (window as any)._listenTest.fix.playHeld === true);
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+    let st = await fixState(page);
+    const held = st.cont.view;
+    const pages = st.cont.pages;
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 20_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - held.t1)).toBeLessThan(0.08);
+    expect(st.cont.view.t0).toBeCloseTo(held.t0, 6);
+    expect(st.cont.pages).toBe(pages);
+    // A play the user starts is not held: it pages again.
+    await page.evaluate((t) => (window as any)._listenTest.fixCtl.seek(t), held.t0 + 0.5);
+    await page.keyboard.press('Space');
+    await page.waitForFunction((n) => (window as any)._listenTest.fix.cont.pages > n, pages, { timeout: 20_000 });
+    await page.evaluate(() => (window as any)._listenTest.fixCtl.pause());
+
+    // Auto-page off: no move, and a stop at the right edge.
+    await page.click('#fix-auto-page');
+    await expect(page.locator('#fix-auto-page')).not.toBeChecked();
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.cont.gliding);
+    st = await fixState(page);
+    const w = st.cont.view;
+    const n = st.cont.pages;
+    await page.evaluate((t) => {
+      const ct = (window as any)._listenTest.fixCtl;
+      ct.seek(t);
+      ct.play();
+    }, w.t1 - 0.7);
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.aud.playing, undefined, {
+      timeout: 15_000,
+    });
+    st = await fixState(page);
+    expect(Math.abs(st.aud.time - w.t1)).toBeLessThan(0.08);
+    expect(st.cont.view.t0).toBeCloseTo(w.t0, 6);
+    expect(st.cont.pages).toBe(n);
   });
 });
 

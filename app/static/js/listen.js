@@ -3375,6 +3375,20 @@ window.addEventListener("beforeunload", (e) => {
   e.preventDefault();
   e.returnValue = "";
 });
+// The page is being left (reload, navigation, closing). Firefox REJECTS the
+// fetches still in flight when a navigation starts (Chromium drops them
+// silently), so the alignment load's failure path ran mid-navigation and sent
+// the page to its own ?error= landing page instead — cancelling the reload or
+// navigation the user had asked for (found by specs 29 and 49 on Firefox,
+// 2026-11-30). A cancelled leave (the unsaved-work prompt answered "Stay")
+// leaves the page alive, so the mark lapses after a second.
+let _pageLeaving = false;
+window.addEventListener("beforeunload", () => {
+  _pageLeaving = true;
+  setTimeout(() => {
+    _pageLeaving = false;
+  }, 1000);
+});
 // Mobile Safari does not fire beforeunload reliably; pagehide it does.
 window.addEventListener("pagehide", () => {
   if (_recoveryTimer) _writeRecoveryNow();
@@ -4543,7 +4557,9 @@ document.addEventListener("DOMContentLoaded", () => {
       case "fix-anchor-batch":
         return entry.op === "unanchor"
           ? `remove alignment anchors (${entry.count})`
-          : `alignment anchors (${entry.count})`;
+          : entry.op === "distribute"
+            ? `distribute onsets (${entry.count})`
+            : `alignment anchors (${entry.count})`;
       case "fix-gap":
         return "unscored-audio gap";
       case "fix-ref-tick":
@@ -4876,6 +4892,9 @@ document.addEventListener("DOMContentLoaded", () => {
       .catch((err) => {
         // No setGrids, so nothing downstream will ever clear the indicator.
         hideWaveformsPaneLoading();
+        // A load cut short because the page is being left is not a failure to
+        // report: redirecting now would hijack that navigation (_pageLeaving).
+        if (_pageLeaving) return;
         console.warn("Couldn't load alignment data: ", err);
         window.location.replace(
           indexUrl + "?error=" + encodeURIComponent(err && err.message ? err.message : String(err)),

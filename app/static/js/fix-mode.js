@@ -33,8 +33,9 @@
 // MIDI's event quarters must match the stored score_onset exactly — anchors
 // laid on a skewed quarters basis are poisoned data, so a mismatch refuses
 // entry with an error naming the stamp. A small mismatch from an edited score
-// (every event still recognisably itself: engine/score-rebase.js) is offered
-// as a re-base onto the current score instead.
+// (every event still recognisably itself, or events added or removed around
+// ones that are: engine/score-rebase.js) is offered as a re-base onto the
+// current score instead.
 
 import {
   tk,
@@ -52,6 +53,7 @@ import {
   resolveAudioUrl,
   pushFixUndoEntry,
   refreshSynthAlignmentGrid,
+  adoptRebasedSynthTables,
   refreshRecordingGrid,
   parseCssColor,
   bumpChangeCounter,
@@ -98,9 +100,14 @@ import {
 import { parseMidi, tickToSec } from "./engine/mei-synth.js";
 import {
   planRebase,
+  planEventRebase,
   rebaseScoreTable,
+  rebaseScoreTableByMap,
   rebaseAnchorQuarters,
   rebaseAudioAnchorQuarters,
+  remapAnchors,
+  remapGaps,
+  remapAudioAnchors,
   meiSha256,
 } from "./engine/score-rebase.js";
 import { updateTransportIcons } from "./engine/transport.js";
@@ -1156,10 +1163,16 @@ function _entryGuard(liveSha = null) {
     const plan = planRebase(scoreAlignment, fresh);
     if (plan.ok) return { fresh, rebase: plan };
     if (v.lengthMismatch) {
+      // Events added or removed by the edit: match the tables instead.
+      const byEvent = planEventRebase(scoreAlignment, fresh, {
+        gaps: _corrections.gaps,
+      });
+      if (byEvent.ok) return { fresh, rebase: byEvent };
       throw new Error(
         `the freshly rendered score MIDI has ${freshQ.length} events but ` +
           `the stored alignment has ${stored.length} — the score rendering ` +
-          `has changed since this alignment was made (${stampNote})`,
+          `has changed since this alignment was made (${stampNote}); too ` +
+          `far to re-base onto the current score: ${byEvent.reason}`,
       );
     }
     const f = v.firstMismatch;
@@ -1178,7 +1191,19 @@ function _entryGuard(liveSha = null) {
  * the user accepts.
  */
 function _offerRebase(plan, liveSha) {
-  _lastRebase = { offered: true, accepted: null, plan: { ...plan } };
+  const byEvent = !!plan.map;
+  const summary = { ...plan };
+  let anchorsToDrop = 0;
+  if (byEvent) {
+    delete summary.map;
+    delete summary.added;
+    delete summary.removed;
+    summary.eventsAdded = plan.added.length;
+    summary.eventsRemoved = plan.removed.length;
+    anchorsToDrop = _corrections.anchors.filter((a) => plan.map[a.i] < 0).length;
+    summary.anchorsToDrop = anchorsToDrop;
+  }
+  _lastRebase = { offered: true, accepted: null, plan: summary };
   const header = loadedAlignmentJSON?.header;
   const para = (text) => {
     const p = document.createElement("p");
@@ -1187,6 +1212,12 @@ function _offerRebase(plan, liveSha) {
   };
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const changes = [];
+  if (byEvent && plan.added.length) {
+    changes.push(`${plural(plan.added.length, "event")} added`);
+  }
+  if (byEvent && plan.removed.length) {
+    changes.push(`${plural(plan.removed.length, "event")} removed`);
+  }
   if (plan.onsetsMoved) {
     changes.push(
       `${plural(plan.onsetsMoved, "event")} moved by at most ` +
@@ -1209,6 +1240,23 @@ function _offerRebase(plan, liveSha) {
           "as they are. It changes the alignment in memory only: save it " +
           "to keep it.",
       ),
+      ...(byEvent && plan.added.length
+        ? [
+            para(
+              "An added event takes its recording time from its neighbours " +
+                "(interpolated by score position): check it and correct it " +
+                "where needed.",
+            ),
+          ]
+        : []),
+      ...(anchorsToDrop
+        ? [
+            para(
+              `${plural(anchorsToDrop, "anchor")} on removed events will be ` +
+                "dropped.",
+            ),
+          ]
+        : []),
     ],
     icon: "↻",
     confirmLabel: "Re-base",
@@ -1224,7 +1272,12 @@ function _offerRebase(plan, liveSha) {
  * are not touched.
  */
 function _applyRebase(fresh, plan, liveSha) {
+  if (plan.map) {
+    _applyEventRebase(fresh, plan, liveSha);
+    return;
+  }
   rebaseScoreTable(scoreAlignment, fresh);
+  adoptRebasedSynthTables(fresh.sOn, fresh.sOff);
   const anchorsMoved = rebaseAnchorQuarters(_corrections.anchors, fresh.qOn);
   const audioAnchorsMoved = rebaseAudioAnchorQuarters(_corrections.audio, fresh.qOn);
   const header = loadedAlignmentJSON?.header;
@@ -1253,6 +1306,59 @@ function _applyRebase(fresh, plan, liveSha) {
     `fix mode: re-based onto the current score — ${plan.onsetsMoved} onsets ` +
       `and ${plan.offsetsMoved} offsets moved, ${anchorsMoved} anchors and ` +
       `${audioAnchorsMoved} audio-to-audio anchors followed`,
+  );
+}
+
+/**
+ * Re-base across added or removed events (planEventRebase's plan), in
+ * memory: the score tables take the fresh render, matched events keep their
+ * recording times and added ones are interpolated; every event index the
+ * corrections hold is re-pointed — live, durable, and Revert's baseline —
+ * anchors on removed events are dropped, and the main view's synth tables
+ * follow. Recording times of kept events are not touched.
+ */
+function _applyEventRebase(fresh, plan, liveSha) {
+  rebaseScoreTableByMap(scoreAlignment, fresh, plan);
+  adoptRebasedSynthTables(fresh.sOn, fresh.sOff);
+  const live = remapAnchors(_corrections.anchors, plan, fresh.qOn);
+  remapGaps(_corrections.gaps, plan);
+  const audioAnchorsMoved = remapAudioAnchors(_corrections.audio, plan, fresh.qOn);
+  const header = loadedAlignmentJSON?.header;
+  if (header?.corrections) {
+    remapAnchors(header.corrections.anchors, plan, fresh.qOn);
+    remapGaps(header.corrections.gaps, plan);
+    remapAudioAnchors(header.corrections.audio, plan, fresh.qOn);
+  }
+  const loaded = JSON.parse(_loadedCorrectionsJson);
+  remapAnchors(loaded.a, plan, fresh.qOn);
+  remapGaps(loaded.g, plan);
+  remapAudioAnchors(loaded.u, plan, fresh.qOn);
+  _loadedCorrectionsJson = JSON.stringify(loaded);
+  // A Revert baseline of the old length would no longer fit the tables.
+  _pristine = null;
+  // The main view's synth grid must be rebuilt at exit even if nothing is
+  // corrected: its old one pairs the old events.
+  _correctionsEpoch++;
+  if (header) {
+    header.rebased = {
+      at: new Date().toISOString(),
+      eventsAdded: plan.added.length,
+      eventsRemoved: plan.removed.length,
+      onsetsMoved: plan.onsetsMoved,
+      offsetsMoved: plan.offsetsMoved,
+      maxOnsetShiftQ: +plan.maxOnsetShiftQ.toFixed(4),
+      anchorsMoved: live.moved,
+      anchorsDropped: live.dropped,
+      audioAnchorsMoved,
+    };
+    if (liveSha) header.meiSha256 = liveSha;
+  }
+  bumpChangeCounter();
+  updateDirtyState();
+  console.info(
+    `fix mode: re-based onto the current score — ${plan.added.length} ` +
+      `events added, ${plan.removed.length} removed, ${plan.onsetsMoved} ` +
+      `moved; ${live.moved} anchors followed, ${live.dropped} dropped`,
   );
 }
 

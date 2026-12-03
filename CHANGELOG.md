@@ -1,5 +1,13 @@
 # Listen Here! CHANGELOG.md
 
+### 0.167.0 -- Correction: re-base onto a score that gained or lost events
+
+* Entering correction on an alignment whose score has since gained or lost events (a note added or deleted, or a grace re-encoded so its main note leaves a shared event) now offers a re-base instead of refusing. Events found unchanged in the current score keep their recording times, and moved ones pair up as before. An added event takes its time from its neighbours, interpolated by score position. Anchors follow their events, and anchors on removed events are dropped, with the dialog saying how many.
+* Refused when under 90 % of the stored events are found in the current score, or when an added or removed event falls inside an unscored gap.
+* The main view's score row takes the re-based timing when correction mode closes.
+* Made for #41: in Fledermaus bars 51, 53, and 61 the first violins' two-note slides are encoded as accented graces, which Verovio plays on the beat, a sixteenth each, so the main note sounded an eighth late, together with the cello's second eighth. Re-encoded as unaccented (unchanged engraving), the score gains nine events, and Werner Goebl's corrected alignment re-bases onto it with nothing removed.
+* Testing: 41.26, 42.49–42.51 new. Specs 41 and 42 pass on both browsers (154). Full suite, both browsers, over 0.165.1 and 0.167.0: 1,469 passed, 4 skipped, 4 failed — the known Firefox failures 45.7, 45.11, and 50.3, and 52.8 in Chromium (a load timeout; it then passed 3 of 3 alone).
+
 ### 0.165.1 -- A bare Alt no longer opens Firefox's menu bar
 
 * On Windows and Linux, Firefox opened its menu bar when Alt was released alone — also with the mouse button held, as when freeing a dragged tick from snapping — and took the keyboard focus with it. Every page now keeps the Alt key's own press and release from the browser; Alt still works as before in the app, AltGr is untouched, and F10 still opens the menu bar (#42).

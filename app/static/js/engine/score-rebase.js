@@ -68,11 +68,17 @@ export function planRebase(stored, fresh) {
   return { ok: true, onsetsMoved, offsetsMoved, maxOnsetShiftQ };
 }
 
-/** Overwrite table[key] element-wise, so anything holding the array sees it. */
+/** Overwrite table[key] in place, so anything holding the array sees it —
+ *  also when the length changes (a re-base that added or removed events). */
 function _overwrite(table, key, values) {
   const cur = table[key];
-  if (Array.isArray(cur) && cur.length === values.length) {
-    for (let k = 0; k < values.length; k++) cur[k] = values[k];
+  if (Array.isArray(cur)) {
+    if (cur.length === values.length) {
+      for (let k = 0; k < values.length; k++) cur[k] = values[k];
+    } else {
+      cur.length = values.length;
+      for (let k = 0; k < values.length; k++) cur[k] = values[k];
+    }
   } else {
     table[key] = values.slice();
   }
@@ -121,6 +127,249 @@ export function rebaseAudioAnchorQuarters(audio, qOn) {
     }
   }
   return moved;
+}
+
+// ---------------------------------------------------------------------------
+// Re-basing across added and removed events
+// ---------------------------------------------------------------------------
+//
+// An edit can change how many events the score has: three grace slides
+// re-encoded from accented to unaccented in Fledermaus (#41) leave every
+// stored event in place and add nine, since each principal note leaves the
+// event it shared with another part. planRebase above compares by position and
+// cannot follow that; planEventRebase matches the tables instead. Tried only
+// when the counts differ, so a same-count table keeps planRebase's refusals.
+
+/** Least share of the stored events that must reappear in the fresh table:
+ *  below it the score is not "the same score, edited" and re-basing would
+ *  invent most of the alignment. */
+export const MIN_MATCHED_FRACTION = 0.9;
+
+const _key = (on, off) => `${on.toFixed(6)}:${off.toFixed(6)}`;
+
+/**
+ * Match the stored event table against a fresh render whose event count
+ * differs. Events identical in (onset, offset) match first; both tables are
+ * sorted by that pair, so these matches are in order. Between two such
+ * matches, an equal number of stored and fresh events pair up by position
+ * when each stays within MAX_EVENT_SHIFT_Q and keeps its neighbours' order
+ * (planRebase's rules, for events an edit moved); otherwise the stored ones
+ * count as removed and the fresh ones as added. Refused when fewer than
+ * MIN_MATCHED_FRACTION of the stored events are matched, or when an added or
+ * removed event would fall inside an unscored gap (`gaps`: events i and i+1
+ * stay adjacent, and both stay).
+ *
+ * Returns { ok: true, map, added, removed, onsetsMoved, offsetsMoved,
+ * maxOnsetShiftQ } — map[k] is stored event k's fresh index, or -1 when it
+ * was removed; added lists the fresh indices nothing maps to — or
+ * { ok: false, reason }.
+ */
+export function planEventRebase(stored, fresh, { gaps = [] } = {}) {
+  const on = stored.score_onset;
+  const off = stored.score_offset;
+  if (!Array.isArray(on) || !Array.isArray(off) || off.length !== on.length) {
+    return { ok: false, reason: "the stored table has no score offsets to match by" };
+  }
+  const n = on.length;
+  const m = fresh.qOn.length;
+  const freshAt = new Map();
+  for (let j = 0; j < m; j++) freshAt.set(_key(fresh.qOn[j], fresh.qOff[j]), j);
+
+  const map = new Int32Array(n).fill(-1);
+  // Exact matches, kept only while they advance in both tables.
+  let lastJ = -1;
+  for (let k = 0; k < n; k++) {
+    const j = freshAt.get(_key(on[k], off[k]));
+    if (j !== undefined && j > lastJ) {
+      map[k] = j;
+      lastJ = j;
+    }
+  }
+
+  let onsetsMoved = 0;
+  let offsetsMoved = 0;
+  let maxOnsetShiftQ = 0;
+  // The runs between exact matches (and before the first, after the last).
+  let k0 = 0;
+  let j0 = 0;
+  for (let k = 0; k <= n; k++) {
+    if (k < n && map[k] < 0) continue;
+    const j1 = k < n ? map[k] : m;
+    const runS = k - k0;
+    const runF = j1 - j0;
+    if (runS > 0 && runS === runF) {
+      let fits = true;
+      for (let d = 0; d < runS && fits; d++) {
+        const dq = Math.abs(fresh.qOn[j0 + d] - on[k0 + d]);
+        if (dq > MAX_EVENT_SHIFT_Q) fits = false;
+        else if (
+          d + 1 < runS &&
+          _order(on[k0 + d], on[k0 + d + 1]) !==
+            _order(fresh.qOn[j0 + d], fresh.qOn[j0 + d + 1])
+        ) {
+          fits = false;
+        }
+      }
+      if (fits) {
+        for (let d = 0; d < runS; d++) {
+          map[k0 + d] = j0 + d;
+          const dq = Math.abs(fresh.qOn[j0 + d] - on[k0 + d]);
+          if (dq > EPS_Q) onsetsMoved++;
+          if (dq > maxOnsetShiftQ) maxOnsetShiftQ = dq;
+          if (Math.abs(fresh.qOff[j0 + d] - off[k0 + d]) > EPS_Q) offsetsMoved++;
+        }
+      }
+    }
+    k0 = k + 1;
+    j0 = j1 + 1;
+  }
+
+  const used = new Uint8Array(m);
+  const removed = [];
+  for (let k = 0; k < n; k++) {
+    if (map[k] >= 0) used[map[k]] = 1;
+    else removed.push(k);
+  }
+  const added = [];
+  for (let j = 0; j < m; j++) if (!used[j]) added.push(j);
+
+  const matched = n - removed.length;
+  if (matched < MIN_MATCHED_FRACTION * n) {
+    return {
+      ok: false,
+      reason:
+        `only ${matched} of its ${n} events are found in the current score ` +
+        `(at least ${Math.round(MIN_MATCHED_FRACTION * 100)} % must be)`,
+    };
+  }
+  for (const g of gaps) {
+    const a = map[g.i];
+    const b = map[g.i + 1];
+    if (!(a >= 0 && b === a + 1)) {
+      return {
+        ok: false,
+        reason:
+          `an added or removed event falls inside the unscored gap between ` +
+          `events ${g.i} and ${g.i + 1}`,
+      };
+    }
+  }
+  return { ok: true, map, added, removed, onsetsMoved, offsetsMoved, maxOnsetShiftQ };
+}
+
+/**
+ * Re-base a score table onto the fresh render by an event-matching plan, in
+ * place: fresh quarters and synth seconds; a matched event keeps its
+ * recording times; an added event takes them from its neighbours — those of
+ * a matched event at the same onset when there is one, else interpolated
+ * linearly in quarters between the nearest matched events either side (held
+ * at the ends), with its end placed by the same local pace.
+ */
+export function rebaseScoreTableByMap(table, fresh, plan) {
+  const m = fresh.qOn.length;
+  const oldOn = table.ref_onset.slice();
+  const oldOff = Array.isArray(table.ref_offset) ? table.ref_offset.slice() : null;
+  const refOn = new Array(m).fill(NaN);
+  const refOff = new Array(m).fill(NaN);
+  const isMatched = new Uint8Array(m);
+  for (let k = 0; k < plan.map.length; k++) {
+    const j = plan.map[k];
+    if (j < 0) continue;
+    isMatched[j] = 1;
+    refOn[j] = oldOn[k];
+    if (oldOff) refOff[j] = oldOff[k];
+  }
+  const q = fresh.qOn;
+  for (const j of plan.added) {
+    let p = j - 1;
+    while (p >= 0 && !isMatched[p]) p--;
+    let nx = j + 1;
+    while (nx < m && !isMatched[nx]) nx++;
+    const hasP = p >= 0;
+    const hasN = nx < m;
+    // Seconds of recording per quarter here, for the event's end.
+    let pace = null;
+    if (hasP && hasN && q[nx] - q[p] > EPS_Q) {
+      pace = (refOn[nx] - refOn[p]) / (q[nx] - q[p]);
+    }
+    let t;
+    if (hasP && Math.abs(q[p] - q[j]) <= EPS_Q) t = refOn[p];
+    else if (hasN && Math.abs(q[nx] - q[j]) <= EPS_Q) t = refOn[nx];
+    else if (pace !== null) t = refOn[p] + (q[j] - q[p]) * pace;
+    else t = hasP ? refOn[p] : refOn[nx];
+    refOn[j] = t;
+    if (pace === null || !(pace > 0)) {
+      // No pace to borrow: the synth's own duration for the event.
+      pace = (fresh.sOff[j] - fresh.sOn[j]) / Math.max(fresh.qOff[j] - q[j], EPS_Q);
+    }
+    refOff[j] = t + (fresh.qOff[j] - q[j]) * pace;
+  }
+  rebaseScoreTable(table, fresh);
+  _overwrite(table, "ref_onset", refOn);
+  if (oldOff) _overwrite(table, "ref_offset", refOff);
+}
+
+/**
+ * Re-point score↔ref anchors by an event-matching plan, in place: an anchor
+ * on a kept event takes its new index and quarter (gap endpoints keep q:
+ * null); one on a removed event is dropped. Returns { moved, dropped }, moved
+ * counting anchors whose index or quarter changed.
+ */
+export function remapAnchors(anchors, plan, qOn) {
+  if (!Array.isArray(anchors)) return { moved: 0, dropped: 0 };
+  let moved = 0;
+  let dropped = 0;
+  let w = 0;
+  for (const a of anchors) {
+    const j = Number.isInteger(a.i) ? plan.map[a.i] : undefined;
+    if (j === undefined) {
+      anchors[w++] = a;
+      continue;
+    }
+    if (j < 0) {
+      dropped++;
+      continue;
+    }
+    const qChanged = a.q != null && Math.abs(a.q - qOn[j]) > EPS_Q;
+    if (j !== a.i || qChanged) moved++;
+    a.i = j;
+    if (a.q != null) a.q = qOn[j];
+    anchors[w++] = a;
+  }
+  anchors.length = w;
+  return { moved, dropped };
+}
+
+/** Re-point unscored gaps by the plan, in place (planEventRebase has checked
+ *  that both events of every gap stay, side by side). */
+export function remapGaps(gaps, plan) {
+  for (const g of gaps || []) g.i = plan.map[g.i];
+}
+
+/**
+ * The same for audio-to-audio anchors' event hints: i and q follow a kept
+ * event; on a removed one the hint is dropped and the anchor stays (its times
+ * are recording times). Returns how many hints moved or were dropped.
+ */
+export function remapAudioAnchors(audio, plan, qOn) {
+  let changed = 0;
+  for (const slot of Object.values(audio || {})) {
+    for (const a of slot?.anchors || []) {
+      if (!Number.isInteger(a.i)) continue;
+      const j = plan.map[a.i];
+      if (j === undefined) continue;
+      if (j < 0) {
+        delete a.i;
+        delete a.q;
+        changed++;
+        continue;
+      }
+      if (j !== a.i || a.q == null || Math.abs(a.q - qOn[j]) > EPS_Q) changed++;
+      a.i = j;
+      a.q = qOn[j];
+    }
+  }
+  return changed;
 }
 
 /**

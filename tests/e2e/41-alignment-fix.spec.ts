@@ -1190,6 +1190,137 @@ test.describe('41. alignment correction — model', () => {
     expect(r.emptyHasTicks).toBe(false);
   });
 
+  test('41.26 re-base across added and removed events: identical events match, a moved one pairs by position, added ones are interpolated (or share an onset partner\'s time), anchors and hints are re-pointed or dropped; gaps and a mostly different table refuse', async ({ page }) => {
+    await page.goto('/static/js/engine/score-rebase.js');
+    const r = await page.evaluate(async () => {
+      const m: any = await import('/static/js/engine/score-rebase.js');
+      const fr = (qOn: number[], qOff: number[]) => ({
+        qOn,
+        qOff,
+        sOn: qOn.map((q) => q * 0.5),
+        sOff: qOff.map((q) => q * 0.5),
+      });
+      // Added: (1.5, 1.75) between onsets 1 and 2, and (2, 2.5) sharing
+      // onset 2; moved: (3, 4) → (3.05, 4).
+      const table: any = {
+        score_onset: [0, 1, 2, 3],
+        score_offset: [1, 2, 3, 4],
+        ref_onset: [10, 11, 12, 14],
+        ref_offset: [10.9, 11.9, 12.9, 14.9],
+        synth_onset: [0, 0.5, 1, 1.5],
+        synth_offset: [0.5, 1, 1.5, 2],
+      };
+      const fresh = fr([0, 1, 1.5, 2, 2, 3.05], [1, 2, 1.75, 2.5, 3, 4]);
+      const refOnRef = table.ref_onset;
+      const plan = m.planEventRebase(table, fresh, { gaps: [{ i: 2 }] });
+      const refusedGap = m.planEventRebase(table, fresh, { gaps: [{ i: 1 }] });
+      const anchors = [
+        { i: 1, q: 1, t: 11, kind: 'drag' },
+        { i: 3, q: 3, t: 14, kind: 'approve' },
+        { i: 2, q: null, t: 12, kind: 'gap' },
+      ];
+      const moved = m.remapAnchors(anchors, plan, fresh.qOn);
+      const gaps = [{ i: 2, tEnd: 12, tResume: 14 }];
+      m.remapGaps(gaps, plan);
+      m.rebaseScoreTableByMap(table, fresh, plan);
+
+      // Removed: a stored (2.5, 2.75) the fresh render no longer has. Twenty
+      // more events follow, so the one removed stays under the 10 % allowed.
+      const tail = Array.from({ length: 20 }, (_, k) => k + 4);
+      const t2: any = {
+        score_onset: [0, 1, 2, 2.5, 3, ...tail],
+        score_offset: [1, 2, 3, 2.75, 4, ...tail.map((q) => q + 1)],
+        ref_onset: [10, 11, 12, 12.5, 13, ...tail.map((q) => q + 10)],
+        ref_offset: [10.9, 11.9, 12.9, 12.7, 13.9, ...tail.map((q) => q + 10.9)],
+      };
+      const fresh2 = fr([0, 1, 2, 3, ...tail], [1, 2, 3, 4, ...tail.map((q) => q + 1)]);
+      const plan2 = m.planEventRebase(t2, fresh2);
+      const anchors2 = [
+        { i: 3, q: 2.5, t: 12.5, kind: 'drag' },
+        { i: 4, q: 3, t: 13, kind: 'drag' },
+      ];
+      const moved2 = m.remapAnchors(anchors2, plan2, fresh2.qOn);
+      const audio = {
+        'b.mp3': {
+          anchors: [
+            { refT: 12.5, t: 12.6, kind: 'drag', i: 3, q: 2.5 },
+            { refT: 13, t: 13.1, kind: 'drag', i: 4, q: 3 },
+            { refT: 13.5, t: 13.6, kind: 'drag' },
+          ],
+        },
+      };
+      const hints2 = m.remapAudioAnchors(audio, plan2, fresh2.qOn);
+
+      // Every event shifted half a quarter, one more in the fresh render:
+      // not the same score, edited.
+      const q10 = Array.from({ length: 10 }, (_, k) => k);
+      const t3 = {
+        score_onset: q10,
+        score_offset: q10.map((q) => q + 1),
+        ref_onset: q10,
+        ref_offset: q10,
+      };
+      const q11 = Array.from({ length: 11 }, (_, k) => k + 0.5);
+      const plan3 = m.planEventRebase(t3, fr(q11, q11.map((q) => q + 1)));
+      return {
+        plan: { ...plan, map: Array.from(plan.map) },
+        refusedGap,
+        anchors,
+        moved,
+        gaps,
+        table,
+        sameArray: table.ref_onset === refOnRef,
+        plan2: { ...plan2, map: Array.from(plan2.map) },
+        anchors2,
+        moved2,
+        audio,
+        hints2,
+        plan3,
+      };
+    });
+    expect(r.plan).toMatchObject({
+      ok: true,
+      map: [0, 1, 4, 5],
+      added: [2, 3],
+      removed: [],
+      onsetsMoved: 1,
+      offsetsMoved: 0,
+    });
+    expect(r.plan.maxOnsetShiftQ).toBeCloseTo(0.05, 9);
+    expect(r.refusedGap.ok).toBe(false);
+    expect(r.refusedGap.reason).toContain('unscored gap between events 1 and 2');
+
+    expect(r.table.score_onset).toEqual([0, 1, 1.5, 2, 2, 3.05]);
+    expect(r.table.synth_onset).toEqual([0, 0.5, 0.75, 1, 1, 1.525]);
+    // Kept events keep their times; (1.5, 1.75) is interpolated at one
+    // second per quarter; (2, 2.5) takes its onset partner's time.
+    expect(r.table.ref_onset).toEqual([10, 11, 11.5, 12, 12, 14]);
+    expect(r.table.ref_offset).toEqual([10.9, 11.9, 11.75, 12.5, 12.9, 14.9]);
+    expect(r.sameArray).toBe(true);
+    expect(r.anchors).toEqual([
+      { i: 1, q: 1, t: 11, kind: 'drag' },
+      { i: 5, q: 3.05, t: 14, kind: 'approve' },
+      { i: 4, q: null, t: 12, kind: 'gap' },
+    ]);
+    expect(r.moved).toEqual({ moved: 2, dropped: 0 });
+    expect(r.gaps[0].i).toBe(4);
+
+    expect(r.plan2).toMatchObject({ ok: true, added: [], removed: [3] });
+    expect(r.plan2.map.slice(0, 6)).toEqual([0, 1, 2, -1, 3, 4]);
+    expect(r.anchors2).toEqual([{ i: 3, q: 3, t: 13, kind: 'drag' }]);
+    expect(r.moved2).toEqual({ moved: 1, dropped: 1 });
+    // A hint on the removed event is dropped, the anchor and its times stay.
+    expect(r.audio['b.mp3'].anchors).toEqual([
+      { refT: 12.5, t: 12.6, kind: 'drag' },
+      { refT: 13, t: 13.1, kind: 'drag', i: 3, q: 3 },
+      { refT: 13.5, t: 13.6, kind: 'drag' },
+    ]);
+    expect(r.hints2).toBe(2);
+
+    expect(r.plan3.ok).toBe(false);
+    expect(r.plan3.reason).toContain('only 0 of its 10 events');
+  });
+
   test('41.25 distribute: constant tempo in score time between fixed points — closed form; an anchor inside splits the span; bad input refused', async ({ page }) => {
     await page.goto('/static/js/engine/distribute.js');
     const r = await page.evaluate(async () => {

@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.165.1 -- A bare Alt no longer opens Firefox's menu bar
+
+* On Windows and Linux, Firefox opened its menu bar when Alt was released alone — also with the mouse button held, as when freeing a dragged tick from snapping — and took the keyboard focus with it. Every page now keeps the Alt key's own press and release from the browser; Alt still works as before in the app, AltGr is untouched, and F10 still opens the menu bar (#42).
+* Testing: spec 61 new (3 tests).
+
 ### 0.165.0 -- Correction: the loop region
 
 * A loop that controls playback: drag along either of the strip's rulers to draw it, its ends snapping to ticks (Alt: free); drag an end to move it. L loops the multi-selection up to the next onset, or the selected onset's bar; with that onset inside the loop, L turns it off and on. Esc clears it.

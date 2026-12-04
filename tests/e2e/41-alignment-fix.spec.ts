@@ -1190,7 +1190,7 @@ test.describe('41. alignment correction — model', () => {
     expect(r.emptyHasTicks).toBe(false);
   });
 
-  test('41.26 re-base across added and removed events: identical events match, a moved one pairs by position, added ones are interpolated (or share an onset partner\'s time), anchors and hints are re-pointed or dropped; gaps and a mostly different table refuse', async ({ page }) => {
+  test('41.26 re-base across added and removed events: identical events match, a moved one pairs by position, added ones are interpolated (or share an onset partner\'s time), anchors and hints are re-pointed or dropped; gaps, a mostly different table, and a changed length (an inserted bar) refuse', async ({ page }) => {
     await page.goto('/static/js/engine/score-rebase.js');
     const r = await page.evaluate(async () => {
       const m: any = await import('/static/js/engine/score-rebase.js');
@@ -1251,8 +1251,8 @@ test.describe('41. alignment correction — model', () => {
       };
       const hints2 = m.remapAudioAnchors(audio, plan2, fresh2.qOn);
 
-      // Every event shifted half a quarter, one more in the fresh render:
-      // not the same score, edited.
+      // Every event shifted half a quarter, one more in the fresh render, the
+      // piece's length the same: not the same score, edited.
       const q10 = Array.from({ length: 10 }, (_, k) => k);
       const t3 = {
         score_onset: q10,
@@ -1260,8 +1260,13 @@ test.describe('41. alignment correction — model', () => {
         ref_onset: q10,
         ref_offset: q10,
       };
-      const q11 = Array.from({ length: 11 }, (_, k) => k + 0.5);
-      const plan3 = m.planEventRebase(t3, fr(q11, q11.map((q) => q + 1)));
+      const q11 = [...q10.map((q) => q + 0.5), 9.75];
+      const plan3 = m.planEventRebase(t3, fr(q11, [...q10.map((q) => q + 1), 10]));
+
+      // A bar inserted at 5: every later position still finds an event, the
+      // wrong one, so all ten would match. The length changed: refused.
+      const ins = [...q10.slice(0, 6), ...q10.slice(5).map((q) => q + 1)];
+      const plan4 = m.planEventRebase(t3, fr(ins, ins.map((q) => q + 1)));
       return {
         plan: { ...plan, map: Array.from(plan.map) },
         refusedGap,
@@ -1276,6 +1281,7 @@ test.describe('41. alignment correction — model', () => {
         audio,
         hints2,
         plan3,
+        plan4,
       };
     });
     expect(r.plan).toMatchObject({
@@ -1319,6 +1325,8 @@ test.describe('41. alignment correction — model', () => {
 
     expect(r.plan3.ok).toBe(false);
     expect(r.plan3.reason).toContain('only 0 of its 10 events');
+    expect(r.plan4.ok).toBe(false);
+    expect(r.plan4.reason).toContain("the score's length changed from 10 to 11 quarters");
   });
 
   test('41.25 distribute: constant tempo in score time between fixed points — closed form; an anchor inside splits the span; bad input refused', async ({ page }) => {

@@ -139,6 +139,14 @@ export function rebaseAudioAnchorQuarters(audio, qOn) {
 // event it shared with another part. planRebase above compares by position and
 // cannot follow that; planEventRebase matches the tables instead. Tried only
 // when the counts differ, so a same-count table keeps planRebase's refusals.
+//
+// Matching is by score position, which identifies an event only while the
+// edit moves nothing after it. A bar inserted or deleted, or a meter changed,
+// shifts the rest of the piece, and in regular rhythm most stored positions
+// still find a fresh event there — the wrong music. Simulated on Werner's
+// Fledermaus alignment, one bar inserted past the 90 % rule's reach left
+// 1,013 of 1,345 later events matched to the wrong bar. Such an edit always
+// changes the piece's length, so a changed length is refused.
 
 /** Least share of the stored events that must reappear in the fresh table:
  *  below it the score is not "the same score, edited" and re-basing would
@@ -155,9 +163,10 @@ const _key = (on, off) => `${on.toFixed(6)}:${off.toFixed(6)}`;
  * when each stays within MAX_EVENT_SHIFT_Q and keeps its neighbours' order
  * (planRebase's rules, for events an edit moved); otherwise the stored ones
  * count as removed and the fresh ones as added. Refused when fewer than
- * MIN_MATCHED_FRACTION of the stored events are matched, or when an added or
+ * MIN_MATCHED_FRACTION of the stored events are matched, when an added or
  * removed event would fall inside an unscored gap (`gaps`: events i and i+1
- * stay adjacent, and both stay).
+ * stay adjacent, and both stay), or when the piece's length (its last offset)
+ * moved by more than MAX_EVENT_SHIFT_Q.
  *
  * Returns { ok: true, map, added, removed, onsetsMoved, offsetsMoved,
  * maxOnsetShiftQ } — map[k] is stored event k's fresh index, or -1 when it
@@ -172,6 +181,20 @@ export function planEventRebase(stored, fresh, { gaps = [] } = {}) {
   }
   const n = on.length;
   const m = fresh.qOn.length;
+  if (n && m) {
+    const endS = Math.max(...off);
+    const endF = Math.max(...fresh.qOff);
+    if (Math.abs(endF - endS) > MAX_EVENT_SHIFT_Q) {
+      const fmt = (q) => +q.toFixed(3);
+      return {
+        ok: false,
+        reason:
+          `the score's length changed from ${fmt(endS)} to ${fmt(endF)} quarters ` +
+          `(a bar inserted or deleted, or a meter changed?), so its events can no ` +
+          `longer be matched by position: align the recordings to it afresh`,
+      };
+    }
+  }
   const freshAt = new Map();
   for (let j = 0; j < m; j++) freshAt.set(_key(fresh.qOn[j], fresh.qOff[j]), j);
 

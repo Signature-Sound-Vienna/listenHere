@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.167.1 -- Correction: no re-base onto a score whose length changed
+
+* The re-base across added or removed events is refused when the piece's length changed: a bar inserted or deleted, or a meter changed, shifts everything after it, and matching by score position would tie later events to the wrong music. Simulated on Werner Goebl's Fledermaus alignment, one inserted bar left 1,013 of 1,345 later events matched to the wrong bar, under the 90 % rule's reach. The #41 grace fix keeps the length and still re-bases (9 added, 0 removed).
+* Testing: 41.26 extended (an inserted bar refuses). Spec 41 passes on both browsers (52), as do 42.49–42.51.
+
 ### 0.167.0 -- Correction: re-base onto a score that gained or lost events
 
 * Entering correction on an alignment whose score has since gained or lost events (a note added or deleted, or a grace re-encoded so its main note leaves a shared event) now offers a re-base instead of refusing. Events found unchanged in the current score keep their recording times, and moved ones pair up as before. An added event takes its time from its neighbours, interpolated by score position. Anchors follow their events, and anchors on removed events are dropped, with the dialog saying how many.

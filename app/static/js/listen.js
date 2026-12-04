@@ -237,6 +237,19 @@ function setScoreAlignment(v) {
 }
 
 /**
+ * Take the synth timing of a score table just re-based onto the current
+ * score (fix mode's re-base): the fresh render's seconds per event, which may
+ * now number more or fewer events. The synth row's grid follows at the next
+ * refreshSynthAlignmentGrid (fix-mode exit), from these and the re-based
+ * ref_onset; a row never built stays unbuilt.
+ */
+export function adoptRebasedSynthTables(onsets, offsets) {
+  correctedSynthOnsets = onsets.slice();
+  correctedSynthOffsets = offsets.slice();
+  if (_synthGridOnsets) _synthGridOnsets = correctedSynthOnsets;
+}
+
+/**
  * Rebuild the score synth row's alignment grid from the CURRENT score↔ref
  * tables — the corrected-tables path, run ONCE per fix-mode session at exit
  * (plan §14 cluster C) and after a correction hop that lands outside one.

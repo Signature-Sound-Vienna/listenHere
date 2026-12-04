@@ -526,6 +526,187 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     expect(st.lastRefusal).toContain('events 3 and 4 changed order');
   });
 
+  // An edit that changes the number of events (#41: accented grace slides
+  // re-encoded as unaccented, each principal leaving the event it shared).
+  // Simulated on the stored tables: two events missing from them are events
+  // the current score ADDED; one extra event in them is one it REMOVED.
+  const TABLE_KEYS = [
+    'score_onset',
+    'score_offset',
+    'ref_onset',
+    'ref_offset',
+    'synth_onset',
+    'synth_offset',
+  ];
+
+  test('42.49 a score that gained events is offered a re-base: kept events keep their recording times, the added ones are interpolated from their neighbours, the anchors follow their events, and the main view rebuilds its synth grid at exit', async ({
+    page,
+  }) => {
+    let orig: any;
+    const logs: string[] = [];
+    page.on('console', (m) => logs.push(m.text()));
+    await gotoFixMode(page, (json) => {
+      const s = json.body.score;
+      orig = Object.fromEntries(TABLE_KEYS.map((k) => [k, s[k].slice()]));
+      // Events 22 and 23 (quarters 9 and 9.5, each alone at its onset).
+      for (const k of TABLE_KEYS) s[k].splice(22, 2);
+      json.header.meiSha256 = STALE_SHA;
+      json.header.corrections = {
+        version: 1,
+        base: null,
+        anchors: [
+          { i: 10, q: s.score_onset[10], t: s.ref_onset[10], kind: 'approve', ts: null },
+          { i: 26, q: s.score_onset[26], t: s.ref_onset[26], kind: 'drag', ts: null },
+        ],
+        gaps: [],
+      };
+    });
+    await installWorkerStub(page);
+    await page.click('#fix-chooser-open');
+    await page.click('#fix-chooser-open-ref');
+    const dialog = page.locator('.lh-v6-confirm-dialog');
+    await expect(dialog).toContainText(
+      "The score's MEI has changed since this alignment was made: 2 events " +
+        'added. Re-base onto the current score?',
+    );
+    await expect(dialog).toContainText('An added event takes its recording time from its neighbours');
+    await expect(dialog).not.toContainText('dropped');
+    let st = await fixState(page);
+    expect(st.lastRefusal).toBeNull();
+    expect(st.lastRebase.plan).toMatchObject({ eventsAdded: 2, eventsRemoved: 0, anchorsToDrop: 0 });
+
+    await page.click('.lh-v6-confirm-ok');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.active);
+    st = await fixState(page);
+    expect(st.nEvents).toBe(725);
+    const json = await page.evaluate(() => (window as any)._listenTest.alignmentJSON);
+    const s = json.body.score;
+    expect(s.score_onset).toEqual(orig.score_onset);
+    expect(s.score_offset).toEqual(orig.score_offset);
+    expect(s.synth_onset.length).toBe(725);
+    for (let k = 0; k < 725; k++) {
+      if (k === 22 || k === 23) continue;
+      expect(s.ref_onset[k]).toBe(orig.ref_onset[k]);
+      expect(s.ref_offset[k]).toBe(orig.ref_offset[k]);
+    }
+    // Interpolated in quarters between events 21 (8.5 q) and 24 (10 q).
+    const pace = (orig.ref_onset[24] - orig.ref_onset[21]) / (10 - 8.5);
+    for (const k of [22, 23]) {
+      const t = orig.ref_onset[21] + (orig.score_onset[k] - 8.5) * pace;
+      expect(s.ref_onset[k]).toBeCloseTo(t, 9);
+      expect(s.ref_offset[k]).toBeCloseTo(
+        t + (orig.score_offset[k] - orig.score_onset[k]) * pace,
+        9,
+      );
+    }
+    // The anchors follow their events: 10 stays, stored 26 is now 28.
+    const want = [
+      { i: 10, q: orig.score_onset[10] },
+      { i: 28, q: orig.score_onset[28] },
+    ];
+    for (const list of [json.header.corrections.anchors, st.corrections.anchors]) {
+      expect(list.map((a: any) => ({ i: a.i, q: a.q }))).toEqual(want);
+    }
+    expect(json.header.rebased).toMatchObject({
+      eventsAdded: 2,
+      eventsRemoved: 0,
+      onsetsMoved: 0,
+      anchorsMoved: 1,
+      anchorsDropped: 0,
+    });
+    expect(json.header.meiSha256).not.toBe(STALE_SHA);
+
+    // Nothing corrected, yet the synth grid is rebuilt from the new tables.
+    await page.click('#fix-exit');
+    await page.waitForFunction(() => !(window as any)._listenTest.fix.active);
+    await expect
+      .poll(() => logs.some((l) => l.includes("main view's synth grid recomputed")))
+      .toBe(true);
+    expect(logs.filter((l) => l.includes('recompute failed'))).toEqual([]);
+  });
+
+  test('42.50 a score that lost an event: the re-base drops it, warns of the anchor on it, and drops that anchor', async ({
+    page,
+  }) => {
+    let orig: any;
+    await gotoFixMode(page, (json) => {
+      const s = json.body.score;
+      orig = Object.fromEntries(TABLE_KEYS.map((k) => [k, s[k].slice()]));
+      // An extra stored event at 11.75 q, between events 29 and 30.
+      const extra: any = {
+        score_onset: 11.75,
+        score_offset: 11.875,
+        ref_onset: (s.ref_onset[29] + s.ref_onset[30]) / 2,
+        ref_offset: s.ref_onset[30],
+        synth_onset: (s.synth_onset[29] + s.synth_onset[30]) / 2,
+        synth_offset: s.synth_onset[30],
+      };
+      for (const k of TABLE_KEYS) s[k].splice(30, 0, extra[k]);
+      json.header.meiSha256 = STALE_SHA;
+      json.header.corrections = {
+        version: 1,
+        base: null,
+        anchors: [
+          { i: 30, q: 11.75, t: extra.ref_onset, kind: 'drag', ts: null },
+          { i: 40, q: s.score_onset[40], t: s.ref_onset[40], kind: 'drag', ts: null },
+        ],
+        gaps: [],
+      };
+    });
+    await installWorkerStub(page);
+    await page.click('#fix-chooser-open');
+    await page.click('#fix-chooser-open-ref');
+    const dialog = page.locator('.lh-v6-confirm-dialog');
+    await expect(dialog).toContainText('changed since this alignment was made: 1 event removed.');
+    await expect(dialog).toContainText('1 anchor on removed events will be dropped.');
+    await page.click('.lh-v6-confirm-ok');
+    await page.waitForFunction(() => (window as any)._listenTest.fix.active);
+    const st = await fixState(page);
+    expect(st.nEvents).toBe(725);
+    const json = await page.evaluate(() => (window as any)._listenTest.alignmentJSON);
+    expect(json.body.score.score_onset).toEqual(orig.score_onset);
+    expect(json.body.score.ref_onset).toEqual(orig.ref_onset);
+    for (const list of [json.header.corrections.anchors, st.corrections.anchors]) {
+      expect(list.map((a: any) => a.i)).toEqual([39]);
+    }
+    expect(json.header.rebased).toMatchObject({
+      eventsAdded: 0,
+      eventsRemoved: 1,
+      anchorsDropped: 1,
+    });
+  });
+
+  test('42.51 an added event inside an unscored gap refuses, naming the gap', async ({
+    page,
+  }) => {
+    await gotoFixMode(page, (json) => {
+      const s = json.body.score;
+      for (const k of TABLE_KEYS) s[k].splice(22, 1);
+      // The gap spans stored events 21 and 22 — the fresh event 22 lies between.
+      json.header.corrections = {
+        version: 1,
+        base: null,
+        anchors: [
+          { i: 21, q: null, t: s.ref_onset[21], kind: 'gap', ts: null },
+          { i: 22, q: null, t: s.ref_onset[22], kind: 'gap', ts: null },
+        ],
+        gaps: [{ i: 21, tEnd: s.ref_onset[21], tResume: s.ref_onset[22], ts: null }],
+      };
+    });
+    await installWorkerStub(page);
+    await page.click('#fix-chooser-open');
+    await page.click('#fix-chooser-open-ref');
+    await page.waitForSelector('.lh-v6-confirm-dialog');
+    const st = await fixState(page);
+    expect(st.active).toBe(false);
+    expect(st.lastRebase).toBeNull();
+    expect(st.lastRefusal).toContain('has 725 events but the stored alignment has 724');
+    expect(st.lastRefusal).toContain(
+      'too far to re-base onto the current score: an added or removed event ' +
+        'falls inside the unscored gap between events 21 and 22',
+    );
+  });
+
   test('42.6 entry replaces the content pane with the score over the strip', async ({
     page,
   }) => {

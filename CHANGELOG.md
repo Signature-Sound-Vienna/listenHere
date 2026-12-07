@@ -1,5 +1,10 @@
 # Listen Here! CHANGELOG.md
 
+### 0.167.2 -- Exhibit: the programme's type no smaller than it needs to be
+
+* The by-year explorer judges whether a programme fits by its items' boxes rather than by scrollHeight, which Chromium and Firefox round 1–2 px past a list that fits. Chromium set the longest programme two type steps smaller than needed, and Firefox set it at the smallest step and flagged it as overflowing. WebKit, the kiosk's engine, was already right and is unchanged.
+* Testing: 45.7 (now also checks the chosen step) and 45.11 measure the same way; 50.3 taps a hit-tested point on the far half instead of a band seam. The three Firefox failures are fixed; specs 45 and 50 pass on both browsers (48).
+
 ### 0.167.1 -- Correction: no re-base onto a score whose length changed
 
 * The re-base across added or removed events is refused when the piece's length changed: a bar inserted or deleted, or a meter changed, shifts everything after it, and matching by score position would tie later events to the wrong music. Simulated on Werner Goebl's Fledermaus alignment, one inserted bar left 1,013 of 1,345 later events matched to the wrong bar, under the 90 % rule's reach. The #41 grace fix keeps the length and still re-bases (9 added, 0 removed).

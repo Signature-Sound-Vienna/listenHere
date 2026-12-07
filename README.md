@@ -107,21 +107,32 @@ Once your audio files and alignment are loaded, the listening interface lets you
 - **`Left`/`Right` Arrow** - Seek backwards/forwards by 10 seconds. Hold `Shift` for 5 seconds, or `Shift + Alt` for 1 second increments.
 - **`1` - `9` and `0`** - Jump to the 1st through 10th loaded waveform.
 - **`Alt` + `1` - `9` and `0`** - Numbered badges appear over the visible waveforms, letting you jump to the first ten waveforms currently on screen.
-- **`M`** - Drop a marker at the current playback position.
-- **`C`** - Toggle close-listening mode.
+- **`M`** - Drop a marker at the current playback position (and select it). On a marker that is already there, it selects that one.
+- **`Page Up`/`Page Down`** - Step to the previous/next marker or annotation region start, and select it (on a Mac laptop, `Fn` + `Up`/`Down`).
+- **`Home`/`End`** - Go to the start/end.
+- **`Delete`/`Backspace`** - Delete the selected marker.
+- **`Esc`** - Remove the loop; with no loop, clear the selection.
+- **`L`** - Start a loop at the playhead (playback starts and the loop grows); press again to set it and jump back to its start; press once more to remove it (playback carries on). The **loop** button beside the marker button in the transport does the same, and shows the state: amber and pulsing while a loop grows, inverted while one is set.
 - **`Ctrl`/`Cmd` + `Z`** - Undo; add `Shift` to redo.
 
-### Markers and close listening
+### Markers and the selection
 
 Markers drop at the current moment on every recording at once and are saved in the alignment file. Drag a marker to move it: press on the line and move a few pixels (a press without moving selects it). While dragging, a dashed line keeps the old position and a label shows the shift; **`Esc`** cancels. Afterwards a note says how far the marker moved, with **Undo**.
 
-Close-listening mode allows targeted navigation between markers and annotation regions:
+One marker or annotation region start at a time is **selected**: the marker is drawn wider and stronger than the others, a region start gets a coloured left edge. Clicking a marker selects it and moves the playhead there; placing one selects it; **`Page Up`/`Page Down`** step through markers and region starts; playing an annotation card selects its first region start; **`Esc`** clears the selection (once any loop is gone).
 
-- Press **`C`** to toggle close-listening mode. Turning it off leaves the playhead where it is.
-- Use the **`Left`/`Right` Arrow** keys to snap playback to the previous or next marker or annotation region start.
-- Hold **`Shift` + `Left`/`Right` Arrow** to nudge the selected marker (100 ms, or hold **`Alt`** for 20 ms).
-- Press **`Backspace` / `Delete`** to delete the selected marker.
-- When the active stop is the start of an annotation region, that region loops.
+- **`Delete`/`Backspace`** delete the selected marker. Nothing is selected afterwards.
+- Paused at the selected marker, the **Mark** button turns into **remove**, and **`Shift` + `Left`/`Right` Arrow** nudge the marker (100 ms, or hold **`Alt`** for 20 ms). Elsewhere they seek as usual.
+- **Compare from marker** (a checkbox, off by default): switching to another recording restarts at the selected marker or region start instead of continuing from the same moment.
+- Clicking an annotation card plays it once, from its first region.
+
+### Looping a passage
+
+Drag along the time ruler at the top of any waveform to draw a **loop** (in annotation mode too: regions are drawn on the waveform below the ruler). It shows as a band on every recording, each at its own aligned position, and the playhead moves to its start. Playback that reaches its end jumps back to its start. Played from after the loop, playback runs on; played from before it, it runs into the loop and then loops. Drag an end of the band to move it. **`Esc`**, or a click on the loop sign at the foot of the band, removes the loop. A click on the ruler without dragging works like a click on the waveform.
+
+Or loop by ear with **`L`** (or the transport's loop button): the first press starts playback (if it isn't running) and a loop grows from the playhead; the second sets its end there and jumps back to its start, looping on; a third removes it, and playback carries on; a fourth starts a new one. While a loop grows, its start stays put and its end follows the playhead: a jump forward takes the end with it, a jump back pulls it back, and a jump to before the start ends the loop.
+
+To loop an annotation, click the loop sign at the right end of its card: the loop takes the annotation's span and it plays. The button stays lit while the loop is that annotation's; click it again to remove the loop. A loop drawn in the listening view also appears in the correction screen, and the other way round.
 
 ### Zoom
 

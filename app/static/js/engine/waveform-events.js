@@ -28,11 +28,9 @@ import {
   currentAudioIx,
   swapCurrentAudio,
   updateMarkBtnTooltip,
-  maybeLoopActiveRegion,
   updatePlayingAnnotationHighlights,
   clearPlayingAnnotationHighlights,
   activeMarkerIx,
-  closeListeningMode,
   getCorrespondingTime,
   loaded,
   loadedAlignmentJSON,
@@ -40,6 +38,7 @@ import {
   updateRenderAnnoRegions,
   materializeSettled,
   hideWaveformOverlay,
+  hoverLabelText,
 } from "../listen.js";
 import { updateGroupCounts } from "./grouping-ui.js";
 import { updateTransportIcons } from "./transport.js";
@@ -73,6 +72,42 @@ import {
 } from "./region-nav.js";
 import { setupNormGainNode } from "./normalization.js";
 import { refillArray } from "./data-session.js";
+import { drawLoopOn, maybeWrapLoop, noteLoopSeek } from "./loop-view.js";
+
+/**
+ * The hover time box, drawn on the overlay above the markers. WaveSurfer's
+ * hover plugin keeps its vertical line, but its label sits in WaveSurfer's
+ * shadow DOM beneath the overlay, where markers painted over it (and the loop
+ * ruler over the tick band hid the pointer from it). Its label is hidden in
+ * default.css; this box shows the same text in the same place.
+ */
+function _wireHoverLabel(filename, wfEl, ow) {
+  const box = document.createElement("div");
+  box.className = "wf-hover-time";
+  box.hidden = true;
+  ow.wrapper.appendChild(box);
+  wfEl.addEventListener("mousemove", (e) => {
+    const ws = wavesurfers[filename];
+    const dur = ws?.getDuration();
+    const fullW = ow.inner.offsetWidth;
+    if (!(dur > 0) || !(fullW > 0)) return;
+    const r = ow.wrapper.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (x < 0 || x > r.width) {
+      box.hidden = true;
+      return;
+    }
+    const t = Math.min(Math.max(0, ((x + ws.getScroll()) / fullW) * dur), dur);
+    box.textContent = hoverLabelText(filename, t);
+    box.hidden = false;
+    // Right of the pointer; flipped left near the right edge.
+    const w = box.offsetWidth;
+    box.style.left = `${x + w + 4 > r.width ? x - w - 1 : x + 1}px`;
+  });
+  wfEl.addEventListener("mouseleave", () => {
+    box.hidden = true;
+  });
+}
 
 /**
  * Attach every per-waveform event handler for `filename`.
@@ -90,6 +125,7 @@ export function wireWaveformEvents(filename) {
   });
   ws.on("seeking", () => {
     updateMarkBtnTooltip();
+    noteLoopSeek(filename); // the next frame is not playback across the loop's end
   });
   // Only the active waveform drives the transport icon. The two media
   // backends emit play/pause with different timing (WindowedAudioPlayer
@@ -113,8 +149,8 @@ export function wireWaveformEvents(filename) {
   });
 
   ws.on("audioprocess", () => {
-    // Close-listening single-region loop (active jump target is a region start).
-    maybeLoopActiveRegion(filename);
+    // The loop region: crossing its end from inside wraps back to its start.
+    maybeWrapLoop(filename);
     // Light the ribbon cards of annotations whose regions contain the playhead.
     if (filename === currentAudioIx) updatePlayingAnnotationHighlights();
     // Zoom scroll: only act on the playing waveform.
@@ -199,6 +235,7 @@ export function onWaveformReady(filename, playPosition, isPlaying) {
   // insertBefore(ow.inner) and the arrows appendChild after it either way.
   createWaveformOverlays(filename, readyWfContainer, WAVE_HEIGHT, ow);
   createRegionNavArrows(filename);
+  _wireHoverLabel(filename, readyWfContainer, ow);
 
   // Register this waveform's position-updater so it can be called
   // after resize (the updater reads currentTime from this file's wavesurfer
@@ -267,10 +304,12 @@ export function onWaveformReady(filename, playPosition, isPlaying) {
     ensureWfLabel(filename);
     markers.forEach((m, i) => {
       const t = getCorrespondingTime(filename, m);
-      const color =
-        closeListeningMode && activeMarkerIx === i ? "#8b0000" : "red";
-      addMarker(filename, { time: t, color, alignIx: m });
+      const color = activeMarkerIx === i ? "#8b0000" : "red";
+      const el = addMarker(filename, { time: t, color, alignIx: m });
+      if (el && activeMarkerIx === i) el.classList.add("selected");
     });
+    // The loop band (and its ruler strip) follow the new zoomed width.
+    drawLoopOn(filename);
 
     // Reveal this waveform once its canvas, alignment grid, and position
     // indicator are all correctly sized and painted — but only if audio

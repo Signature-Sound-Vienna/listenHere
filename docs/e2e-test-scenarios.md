@@ -234,8 +234,8 @@ Test fixtures assume a small collection of public-domain audio files (e.g. `audi
 - Seek to ~30s; click the **Mark** button
 - Expected: marker appears on all waveforms at correct aligned positions
 
-### 6.3 Remove active marker
-- Add a marker; click it to make it active (or navigate to it with arrow keys in close-listening mode); press M (or click the Mark/Remove marker button)
+### 6.3 Remove the selected marker
+- Add a marker; click it to select it (or step to it with PageUp/PageDown); press Delete, or, paused at it, click the Mark button (now remove)
 - Expected: marker removed from all waveforms
 
 ### 6.4 Multiple markers
@@ -252,47 +252,65 @@ Test fixtures assume a small collection of public-domain audio files (e.g. `audi
 
 ---
 
-## 7. Close Listening Mode
+## 7. Markers: selection and navigation
 
-### 7.1 Enter close listening — active marker highlighted
-- Place at least one marker; check **Close listening**
-- Expected: one marker is designated active and painted darker than the others; mode toggle works without error
+Close-listening mode was removed on 2026-12-06 (ruling D1). A marker or an annotation region start is *selected*; Delete, Shift+arrows, and the Mark button act on the selected marker; one checkbox, **Compare from marker**, keeps the restart. A card click plays once (L1).
 
-### 7.2 Enter close listening via C key
-- Press **C** to enter; press **Escape** to exit
-- Expected: same as 7.1
+### 7.1 Select, deselect, click
+- Place a marker (it is selected); press Esc; seek away; click the marker
+- Expected: placed marker drawn wider; Esc clears it; the click selects it again and moves the playhead to it
 
-### 7.3 Arrow navigation between markers in close listening
-- Add markers at 10s, 20s, 30s; enter close listening; click the 10s marker to make it active; press Arrow Right
-- Expected: active marker advances to 20s; playhead jumps there
+### 7.2 No close-listening mode
+- Look for the Close listening checkbox; press C
+- Expected: no checkbox; C does nothing; the restart option starts unchecked
 
-### 7.4 Playback starts from active marker in close listening
-- Set active marker to 20s; press Play
-- Expected: playback starts from 20s, not from 0
+### 7.3 PageDown / PageUp; arrows seek
+- Two markers ~30 s apart; from the start press PageDown twice, ArrowRight, PageUp
+- Expected: PageDown steps to each marker and selects it; ArrowRight seeks +10 s; PageUp steps back
 
-### 7.5 Nudge marker with Shift+Arrow
-- Enter close listening; select marker at 20s; press Shift+Arrow Right
-- Expected: marker moves forward by 100ms; all waveforms update
+### 7.4 Nudge only when parked
+- Paused at the selected marker, press Shift+ArrowRight; seek away, press it again
+- Expected: the first moves the marker 100 ms (Shift+Alt: 20 ms); the second seeks 5 s
 
-### 7.6 Fine nudge with Shift+Alt+Arrow
-- Same as 7.5 but with Shift+Alt+Arrow
-- Expected: marker moves forward by 20ms
+### 7.5 Mark button removes
+- Paused at the selected marker, click the Mark button
+- Expected: the button shows remove; the marker is deleted; the button returns to place
 
-### 7.7 Delete marker with Delete key
-- Select a marker in close listening; press Delete
-- Expected: marker removed; active marker moves to adjacent marker (or none if last)
+### 7.6 M on an existing marker
+- Press M where a marker already is
+- Expected: no duplicate; that marker is selected
 
-### 7.8 Undo marker deletion
-- Delete a marker; press Ctrl+Z
-- Expected: marker restored at original position
+### 7.7 Delete
+- Select a marker; press Delete twice
+- Expected: the first removes it and leaves nothing selected; the second does nothing
 
-### 7.9 Undo marker addition
-- Add a marker; press Ctrl+Z
-- Expected: marker removed
+### 7.8 Undo deletion
+- Delete a marker; Ctrl+Z
+- Expected: restored at its position, selected
 
-### 7.10 Redo
-- Add marker, undo, Ctrl+Shift+Z
-- Expected: marker restored
+### 7.9 Undo addition / redo
+- Add a marker; Ctrl+Z; Ctrl+Shift+Z
+- Expected: removed, then restored
+
+### 7.10–7.12 Region starts
+- With an annotation region: PageDown from the start; PageDown from a marker; Esc
+- Expected: the region start is selected (left border, playhead there); Esc clears it without moving the playhead
+
+### 7.13–7.15 Cards play once
+- Click a card; let it pass the region end; repeat after clicking a marker and with the restart option on
+- Expected: plays from the first region and runs on past its end every time
+
+### 7.16 Every annotation's region starts are stops
+- Two annotations, the second active; PageDown twice from the start
+- Expected: steps to the first annotation's region start, then the second's
+
+### 7.18–7.20 Switching recordings
+- With a region start (or marker) selected, playhead moved on, press ArrowDown, with and without the restart option
+- Expected: option on, the new recording restarts at the equivalent region start (or the marker's time there; carried if the region is absent there); option off, the playhead carries across
+
+### 7.21 Letters by character
+- Send M from the AZERTY M key (code Semicolon) and the comma key (code KeyM)
+- Expected: the M key places a marker; the comma key does nothing
 
 ---
 

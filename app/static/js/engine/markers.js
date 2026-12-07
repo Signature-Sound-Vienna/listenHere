@@ -12,8 +12,8 @@
 //
 // Extracted from listen.js (Phase 1 refactor, increment 13). Behaviour-preserving.
 //
-// Deliberately left in listen.js: seekCloseListeningTo (shared with region-start
-// navigation), enterCloseListeningMode/exitCloseListeningMode (their own cluster),
+// Deliberately left in listen.js: seekAndReveal (shared with region-start
+// navigation), selectMarker/clearSelection (the selection cluster),
 // updateMarkBtnTooltip (transport button, already part of the public API), the
 // nudge constants (used by the keyboard handler), and _showMarkerDurations (it
 // feeds _measureElements, so it belongs to the Shift-measure cluster).
@@ -23,11 +23,10 @@ import {
   currentAudioIx,
   markers,
   activeMarkerIx,
-  closeListeningMode,
   dragMarkersEnabled,
   loadedAlignmentJSON,
   getCorrespondingTime,
-  seekCloseListeningTo,
+  seekAndReveal,
   updateMarkBtnTooltip,
 } from "../listen.js";
 import {
@@ -36,7 +35,7 @@ import {
 } from "./zoom-scroll.js";
 import { waveformViews } from "./waveform-view.js";
 
-// Redraws all markers on all wavesurfers, highlighting the active marker in close-listening mode
+// Redraws all markers on all wavesurfers, highlighting the selected marker
 export function redrawAllMarkers() {
   const _style = getComputedStyle(document.documentElement);
   const markerColor       = _style.getPropertyValue("--color-marker").trim()        || "red";
@@ -46,8 +45,11 @@ export function redrawAllMarkers() {
     ensureWfLabel(ws);
     markers.forEach((m, i) => {
       const t = getCorrespondingTime(ws, m);
-      const color = closeListeningMode && activeMarkerIx === i ? markerActiveColor : markerColor;
-      addMarker(ws, { time: t, color, alignIx: m });
+      const color = activeMarkerIx === i ? markerActiveColor : markerColor;
+      const el = addMarker(ws, { time: t, color, alignIx: m });
+      // Delete acts on the selected marker, so it must stand out by more
+      // than a darker red: .selected draws it wider (default.css).
+      if (el && activeMarkerIx === i) el.classList.add("selected");
     });
   });
   // Re-apply draggable visual class after DOM recreation
@@ -103,7 +105,7 @@ export function addMarker(
 
 export function seekToActiveMarker() {
   if (activeMarkerIx == null || !currentAudioIx) return;
-  seekCloseListeningTo(getCorrespondingTime(currentAudioIx, markers[activeMarkerIx]));
+  seekAndReveal(getCorrespondingTime(currentAudioIx, markers[activeMarkerIx]));
   updateMarkBtnTooltip();
 }
 

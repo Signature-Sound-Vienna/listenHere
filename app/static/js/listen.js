@@ -134,6 +134,14 @@ import {
   persistMarkers,
 } from "./engine/markers.js";
 import {
+  loopAnnotationOn,
+  isAnnotationLooped,
+  loopIconSvg,
+  loopKey,
+  loopStartOn,
+  removeLoop,
+} from "./engine/loop-view.js";
+import {
   RECOVERY_FORMAT,
   newSessionId,
   pieceFingerprint,
@@ -330,7 +338,7 @@ function _syncMirrorsFromSession() {
   loadedAlignmentJSON = session.loadedAlignmentJSON;
 }
 
-// seconds by which to nudge markers when arrow keys pressed in close-listening mode
+// seconds by which Shift(+Alt)+arrows nudge the selected marker, when paused at it
 const smallMarkerNudge = 0.02;
 const bigMarkerNudge = 0.1;
 
@@ -630,14 +638,18 @@ const _synthBlobUrls = session.synthBlobUrls; // DataSession-owned (Wave A)
 const authByOrigin = session.authByOrigin;
 const authPromptedOrigins = session.authPromptedOrigins;
 
-// Close-listening mode state
-export let closeListeningMode = false;
+// Close-listening mode is gone (ruling D1, 2026-12-06): what it did is now
+// a marker SELECTION (below) plus one option. With the option on, switching
+// recordings restarts at the selected marker (or region start) instead of
+// carrying the playhead across.
+let restartAtMarker = false;
 
 // jumpToTarget mode: show numbered overlays on on-screen waveforms
 let _jumpToTargetActive = false;
 let _jumpToTargetWaveforms = []; // snapshot of badged waveforms for the current session
-// The active close-listening "jump target" is EITHER a marker OR an
-// active-annotation region start. At most one of these is non-null at a time:
+// The SELECTION ("jump target") is EITHER a marker OR an annotation region
+// start: clicked, stepped to with PageUp/PageDown, or set by playing an
+// annotation card. At most one of these is non-null at a time:
 //   activeMarkerIx     — index into markers[] when the target is a marker
 //   _activeRegionStart — { annId, regionId } when the target is a region start
 export let activeMarkerIx = session.activeMarkerIx; // index into markers[] array
@@ -1205,6 +1217,16 @@ export function redrawTempoCurvesForGroupChange() {
   }
 }
 
+/** The hover time box's text at `t` on `filename`: m:ss.ss, plus the tempo there. */
+export function hoverLabelText(filename, t) {
+  const m = Math.floor(t / 60);
+  const s = (t % 60).toFixed(2);
+  let label = m + ":" + s.padStart(5, "0");
+  const ti = _getTempoAtTime(filename, t);
+  if (ti) label += " — " + ti.label;
+  return label;
+}
+
 /**
  * Look up the tempo value at a given time for a file.
  * Returns { tempo, label } or null if tempo curve is not available.
@@ -1504,60 +1526,44 @@ window.addEventListener("resize", () => {
   _resizeDebounce = setTimeout(() => applyZoom(currentZoomLevel), 150);
 });
 
-// --- Close-listening mode ---
+// --- The marker selection ---
 
-export function enterCloseListeningMode(markerArrayIndex) {
-  closeListeningMode = true;
-  if (markerArrayIndex != null) {
-    // Explicit marker entry (e.g. clicking a marker): activate that marker.
-    setActiveMarkerIx(markerArrayIndex);
-    _setActiveRegionStart(null);
-    seekToActiveMarker();
-  } else {
-    // General entry: activate the closest jump target (marker or active-
-    // annotation region start) at or before the current playback position.
-    _activateClosestJumpTargetBehind();
-  }
+/** Select a marker (index into markers[]) and move the playhead to it. */
+export function selectMarker(markerArrayIndex) {
+  setActiveMarkerIx(markerArrayIndex);
+  _setActiveRegionStart(null);
   redrawAllMarkers();
-  updateCloseListeningBadge();
+  seekToActiveMarker();
   updateMarkBtnTooltip();
 }
 
-function exitCloseListeningMode() {
-  closeListeningMode = false;
+/** Clear the selection (marker or region start). The playhead stays put. */
+function clearSelection() {
   setActiveMarkerIx(null);
   _setActiveRegionStart(null);
-  updateMarkBtnTooltip();
-  // Leave the playhead exactly where it is on exit (whether playing or paused).
-  // We deliberately do NOT seekTo(0) here: that old clip-path reset would jump
-  // the position back to the start; keeping the playhead put is what's wanted.
   redrawAllMarkers();
-  updateCloseListeningBadge();
+  updateMarkBtnTooltip();
+}
+
+/** Whether anything (a marker or a region start) is selected. */
+function _hasSelection() {
+  return activeMarkerIx != null || _activeRegionStart != null;
 }
 
 /**
- * Activate the close-listening jump target (marker or active-annotation region
- * start) closest to and at/before the current playback position, seeking to
- * it. Falls back to the earliest target if none lies before the playhead.
+ * Whether the playhead is parked at the selected marker: paused, within 50 ms.
+ * Before the first playback (no waveform yet) a selection counts as parked.
+ * This is when the Mark button turns into "remove" and Shift+arrows nudge the
+ * marker instead of seeking.
  */
-function _activateClosestJumpTargetBehind() {
-  setActiveMarkerIx(null);
-  _setActiveRegionStart(null);
-  // Focus fix: fall back to the first loaded waveform if none is current.
-  if (!currentAudioIx || !wavesurfers[currentAudioIx]) {
-    const keys = Object.keys(wavesurfers);
-    if (keys.length === 0) return;
-    setCurrentAudioIx(keys[0]);
-  }
-  const stops = _getCloseListeningStops();
-  if (!stops.length) return;
-  const currentTime = wavesurfers[currentAudioIx].getCurrentTime();
-  let chosen = null;
-  for (const s of stops) {
-    if (s.time <= currentTime + 1e-6) chosen = s;
-  }
-  if (!chosen) chosen = stops[0];
-  _activateJumpTarget(chosen);
+function _atSelectedMarker() {
+  if (activeMarkerIx == null) return false;
+  const ws =
+    currentAudioIx && wavesurfers[currentAudioIx] ? wavesurfers[currentAudioIx] : null;
+  if (!ws) return true;
+  if (ws.isPlaying()) return false;
+  const markerTime = getCorrespondingTime(currentAudioIx, markers[activeMarkerIx]);
+  return Math.abs(ws.getCurrentTime() - markerTime) < 0.05;
 }
 
 /** Make a jump-target stop active (updating marker/region indicators) and seek to it. */
@@ -1571,16 +1577,17 @@ function _activateJumpTarget(stop) {
     setActiveMarkerIx(null);
     _setActiveRegionStart(stop.regionRef);
     redrawAllMarkers();
-    seekCloseListeningTo(stop.time);
+    seekAndReveal(stop.time);
   }
+  updateMarkBtnTooltip();
 }
 
 /**
  * Seek the current waveform to time `t` (seconds) and, when zoomed, scroll it
- * into view if it isn't already. Shared by active-marker seeks and the
- * close-listening jump-to-region-start navigation.
+ * into view if it isn't already. Shared by marker selection and stepping to a
+ * region start.
  */
-export function seekCloseListeningTo(t) {
+export function seekAndReveal(t) {
   if (!currentAudioIx || !wavesurfers[currentAudioIx]) return;
   const duration = wavesurfers[currentAudioIx].getDuration();
   wavesurfers[currentAudioIx].seekTo(t / duration);
@@ -1607,10 +1614,11 @@ export function seekCloseListeningTo(t) {
  * waveform (the current one if it's attached, else the first loaded target),
  * seek to that region's start, and start playback.
  *
- * In close-listening mode the region start also becomes the active jump
- * target, so the region loops back on itself at its end (see
- * maybeLoopActiveRegion). Outside close-listening, playback runs on past the
- * region end as normal.
+ * The region start becomes the selection (so PageUp/PageDown step on from
+ * it, and "restart at the marker" restarts there). Playback runs on past the
+ * region end: a card click plays once (L1, 2026-12-06). It used to loop the
+ * region, but only while close listening was on, which a marker click turned
+ * on silently, so whether a card looped looked arbitrary.
  */
 export function playAnnotation(annId) {
   v6State.setActiveAnnotation(annId);
@@ -1631,42 +1639,48 @@ export function playAnnotation(annId) {
   if (!first) return;
   // Make the target the active waveform (swap carries position; we re-seek next).
   if (target.file !== currentAudioIx) swapCurrentAudio(target.file);
-  // In close-listening, the region start becomes the active jump target so the
-  // region loops; redraw markers to clear any previously-active marker.
-  if (closeListeningMode) {
-    setActiveMarkerIx(null);
-    _setActiveRegionStart({ annId, regionId: first.id });
-    redrawAllMarkers();
-  }
-  seekCloseListeningTo(first.start);
+  // The region start becomes the selection; redraw to clear a selected marker.
+  setActiveMarkerIx(null);
+  _setActiveRegionStart({ annId, regionId: first.id });
+  redrawAllMarkers();
+  seekAndReveal(first.start);
   const ws = wavesurfers[currentAudioIx];
   const r = ws && ws.play();
   if (r && typeof r.catch === "function") r.catch(() => {});
 }
 
 /**
- * Close-listening region loop: when the active jump target is a region start,
- * loop that region back to its start upon reaching its end. Gated on
- * closeListeningMode (live) — switching close-listening off mid-playback lets
- * playback continue past the region end as normal. Called from the active
- * waveform's audioprocess handler.
+ * Loop an annotation: set the loop region to its span (first region's start to
+ * last region's end) on the current recording, or on the first loaded one it
+ * has extent on, and play it from the start: the card's loop button. Looping
+ * is always this visible, deliberate act: a plain card click plays once (L1).
+ * Pressed again while the loop is this annotation's, it removes the loop (the
+ * user, 2026-12-07). Returns whether a loop was set.
  */
-export function maybeLoopActiveRegion(filename) {
-  if (!closeListeningMode || !_activeRegionStart || filename !== currentAudioIx) return;
-  const ann = v6State.getById(_activeRegionStart.annId);
-  if (!ann || !Array.isArray(ann.targets)) return;
-  const target = ann.targets.find((t) => t.file === filename);
-  const rt = target && target.regionTimes[_activeRegionStart.regionId];
-  if (!rt || !(rt.end > rt.start)) return;
-  const ws = wavesurfers[filename];
-  if (ws && ws.getCurrentTime() >= rt.end) seekCloseListeningTo(rt.start);
+export function loopAnnotation(annId) {
+  const ann = annId ? v6State.getById(annId) : null;
+  if (!ann || !Array.isArray(ann.targets)) return false;
+  if (isAnnotationLooped(annId)) {
+    removeLoop();
+    return false;
+  }
+  const files = [currentAudioIx, ...ann.targets.map((t) => t.file)].filter(
+    (f) => f && wavesurfers[f],
+  );
+  for (const file of files) {
+    if (loopAnnotationOn(ann, file)) {
+      playAnnotation(annId);
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Start time (seconds) of the region referenced by `ref` ({ annId, regionId })
  * on `file`, or null if that region has no extent on that file. Used when
- * swapping waveforms with a region start as the active close-listening jump
- * target, so playback restarts at the equivalent region start on the new
+ * swapping waveforms with a region start selected and "restart at the marker"
+ * on, so playback restarts at the equivalent region start on the new
  * waveform rather than carrying the playhead position across.
  */
 function _regionStartTimeOnFile(ref, file) {
@@ -1723,15 +1737,18 @@ export function clearPlayingAnnotationHighlights() {
 }
 
 /**
- * Build the ordered list of close-listening "stops" on the current waveform:
+ * Build the ordered list of selection "stops" on the current waveform:
  * every marker, plus the start of each region of *every* annotation that has
- * extent on the current waveform (not just the active annotation). Each entry
- * is { time, markerIx, regionRef }, where time is in seconds on the current
- * waveform; markerIx is the markers[] index, or null for a region start; and
- * regionRef is { annId, regionId }, or null for a marker.
+ * extent on the current waveform (not just the active annotation), plus the
+ * set loop's start (the user, 2026-12-07). Each entry is { time, markerIx,
+ * regionRef }, where time is in seconds on the current waveform; markerIx is
+ * the markers[] index, or null otherwise; and regionRef is { annId, regionId }
+ * for a region start, or null otherwise. The loop's start has both null.
  */
-function _getCloseListeningStops() {
+function _getJumpStops() {
   const stops = [];
+  const loopT = loopStartOn(currentAudioIx);
+  if (loopT !== null) stops.push({ time: loopT, markerIx: null, regionRef: null });
   for (let i = 0; i < markers.length; i++) {
     stops.push({
       time: getCorrespondingTime(currentAudioIx, markers[i]),
@@ -1758,18 +1775,17 @@ function _getCloseListeningStops() {
 }
 
 /**
- * Close-listening plain-arrow navigation: jump to the previous (dir < 0) or
- * next (dir > 0) stop relative to the current playback position. Returns true
- * if it handled the key (there were stops to navigate), false otherwise so the
- * caller can fall back to normal-mode seeking.
+ * PageUp / PageDown: step to the previous (dir < 0) or next (dir > 0) stop
+ * relative to the current playback position, and select it. Returns false
+ * when there are no stops.
  *
  * The backward window is 800ms: after a leftward jump,
  * playback advances, so a too-tight window would re-select the just-reached
  * stop on a quick second press instead of stepping to the prior one.
  */
-function _jumpCloseListening(dir) {
+function _jumpToStop(dir) {
   if (!currentAudioIx || !wavesurfers[currentAudioIx]) return false;
-  const stops = _getCloseListeningStops();
+  const stops = _getJumpStops();
   if (!stops.length) return false;
   const currentTime = wavesurfers[currentAudioIx].getCurrentTime();
   let target = null;
@@ -1800,13 +1816,6 @@ function _jumpCloseListening(dir) {
   return true;
 }
 
-
-function updateCloseListeningBadge() {
-  const cb = document.getElementById("close-listening-cb");
-  if (cb) cb.checked = closeListeningMode;
-  // Update dependent controls
-  updateMarkerDraggableClass();
-}
 
 /** Draw-region mode: set by annotation code when entering/exiting it, read by
  *  engine modules (waveform-layout suppresses its own drags while it is on). */
@@ -1990,10 +1999,10 @@ export function swapCurrentAudio(newAudio) {
     );
     const wasPlaying = wavesurfers[currentAudioIx].isPlaying();
     wavesurfers[currentAudioIx].pause();
-    // In close-listening mode, seek to the active marker; otherwise follow
-    // the current playback position.
+    // With "restart at the marker" on and a marker selected, restart there;
+    // otherwise follow the current playback position.
     let closestAlignmentIx =
-      closeListeningMode && activeMarkerIx != null
+      restartAtMarker && activeMarkerIx != null
         ? markers[activeMarkerIx]
         : getClosestAlignmentIx();
     document
@@ -2030,12 +2039,12 @@ export function swapCurrentAudio(newAudio) {
       left: 0,
       behavior: "smooth",
     });
-    // seek to new (corresponding) position. When the active close-listening
-    // jump target is a region start (not a marker), restart at the equivalent
+    // seek to new (corresponding) position. With "restart at the marker" on
+    // and a region start selected (not a marker), restart at the equivalent
     // region start on the new waveform if that region exists there; otherwise
     // fall back to carrying the playhead position via the alignment grid.
     const regionStartT =
-      closeListeningMode && activeMarkerIx == null && _activeRegionStart
+      restartAtMarker && activeMarkerIx == null && _activeRegionStart
         ? _regionStartTimeOnFile(_activeRegionStart, currentAudioIx)
         : null;
     let newPosition;
@@ -2081,8 +2090,8 @@ export function updateDirtyState() {
 }
 
 /**
- * Update the Mark button tooltip: "Remove marker" when paused at a marker,
- * "Place marker" otherwise.
+ * Update the Mark button: "remove" when paused at the selected marker (the
+ * user keeps this toggle, 2026-12-06), "place" otherwise.
  */
 export function updateMarkBtnTooltip() {
   const btn = document.getElementById("mark");
@@ -2090,31 +2099,9 @@ export function updateMarkBtnTooltip() {
   // Fix mode hides the button while a session is open; updating it then
   // would change its title, icon, and mode behind the session's back.
   if (isFixModeActive()) return;
-  let atMarker = false;
-  const ws =
-    currentAudioIx && wavesurfers[currentAudioIx]
-      ? wavesurfers[currentAudioIx]
-      : null;
-  const isPlaying = ws ? ws.isPlaying() : false;
-  if (closeListeningMode && activeMarkerIx != null && !isPlaying && ws) {
-    // Check whether playback position is actually at the active marker
-    const markerTime = getCorrespondingTime(
-      currentAudioIx,
-      markers[activeMarkerIx],
-    );
-    const currentTime = ws.getCurrentTime();
-    atMarker = Math.abs(currentTime - markerTime) < 0.05;
-  } else if (
-    closeListeningMode &&
-    activeMarkerIx != null &&
-    !isPlaying &&
-    !ws
-  ) {
-    // Before first playback — no waveform active, trust close-listening state
-    atMarker = true;
-  }
+  const atMarker = _atSelectedMarker();
   btn.title = atMarker
-    ? "Remove the currently-active marker"
+    ? "Remove the selected marker (Delete)"
     : // Keep the shortcut hint the markup ships with: this runs on the first
       // marker refresh and silently dropped it (M places; removal has no key).
       "Place a marker at the current playback position (M)";
@@ -2238,14 +2225,10 @@ async function materializeWaveform(filename, playPosition = 0, isPlaying = false
     labelColor: "#fff",
     labelBackground: "#000",
     labelSize: "10px",
-    formatTimeCallback: (t) => {
-      const m = Math.floor(t / 60);
-      const s = (t % 60).toFixed(2);
-      let label = m + ":" + s.padStart(5, "0");
-      const ti = _getTempoAtTime(filename, t);
-      if (ti) label += " \u2014 " + ti.label;
-      return label;
-    },
+    // The plugin's own label is hidden (default.css): it lives in WaveSurfer's
+    // shadow DOM, beneath the overlay, so markers painted over it. The overlay
+    // draws the same text above them (engine/waveform-events.js).
+    formatTimeCallback: (t) => hoverLabelText(filename, t),
   });
   setRegionsPlugin(filename, _regPlugin);
 
@@ -2801,7 +2784,7 @@ function resetSession(keepAudioKeys = []) {
 
   // 1. Leave transient modes that reference the outgoing piece
   fixModeOnPieceReset();
-  if (closeListeningMode) exitCloseListeningMode();
+  setActiveMarkerIx(null);
   clearMeasureVisuals();
   _jumpToTargetActive = false;
   _jumpToTargetWaveforms = [];
@@ -4285,7 +4268,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Tools panel + Unified undo/redo + Marker drag + Alignment correction
   // -----------------------------------------------------------------------
   const toolsPanel = document.getElementById("tools-panel");
-  const closeListeningCb = document.getElementById("close-listening-cb");
+  const restartAtMarkerCb = document.getElementById("restart-at-marker-cb");
   const undoBtn = document.getElementById("undo-btn");
   const redoBtn = document.getElementById("redo-btn");
   const revertBtn = document.getElementById("revert-all-btn");
@@ -4305,16 +4288,11 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // --- Close Listening checkbox ---
-  if (closeListeningCb) {
-    closeListeningCb.addEventListener("change", () => {
-      if (closeListeningCb.checked) {
-        // null → activate the closest jump target (marker or active-annotation
-        // region start) at/before the playhead.
-        enterCloseListeningMode(null);
-      } else {
-        exitCloseListeningMode();
-      }
+  // --- "Compare from marker" ---
+  if (restartAtMarkerCb) {
+    restartAtMarkerCb.checked = false; // not remembered: a browser may restore it
+    restartAtMarkerCb.addEventListener("change", () => {
+      restartAtMarker = restartAtMarkerCb.checked;
     });
   }
 
@@ -4334,9 +4312,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // Fix-mode correction commits ride the same unified stack (plan §14 B3).
   _pushFixUndoImpl = _pushUndo;
 
-  /** Delete the currently active marker (close-listening mode). */
+  /**
+   * Delete the selected marker. Nothing is selected afterwards, so a second
+   * Delete never takes a neighbour by surprise.
+   */
   function _deleteActiveMarker() {
-    if (!closeListeningMode || activeMarkerIx == null) return;
+    if (activeMarkerIx == null) return;
     const deletedAlignIx = markers[activeMarkerIx];
     const deletedArrayIx = activeMarkerIx;
     markers.splice(activeMarkerIx, 1);
@@ -4349,23 +4330,39 @@ document.addEventListener("DOMContentLoaded", () => {
       },
       true,
     );
-    if (markers.length === 0) {
-      exitCloseListeningMode();
-    } else {
-      let bestIx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < markers.length; i++) {
-        const dist = markers[i] - deletedAlignIx;
-        const absDist = Math.abs(dist);
-        if (absDist < bestDist || (absDist === bestDist && dist < 0)) {
-          bestDist = absDist;
-          bestIx = i;
-        }
-      }
-      setActiveMarkerIx(bestIx);
+    clearSelection();
+  }
+
+  /**
+   * M and the Mark button: place a marker at the playhead and select it. Where
+   * a marker already sits on that alignment point, select that one instead of
+   * stacking a duplicate on it.
+   */
+  function _placeMarker() {
+    const toMark = getClosestAlignmentIx();
+    const existing = markers.indexOf(toMark);
+    if (existing > -1) {
+      setActiveMarkerIx(existing);
+      _setActiveRegionStart(null);
       redrawAllMarkers();
-      seekToActiveMarker();
+      updateMarkBtnTooltip();
+      return;
     }
+    const arrIx = markers.length;
+    markers.push(toMark);
+    persistMarkers();
+    _pushUndo({ type: "marker-add", alignIx: toMark, markerArrayIx: arrIx }, true);
+    setActiveMarkerIx(arrIx);
+    _setActiveRegionStart(null);
+    redrawAllMarkers();
+    updateMarkBtnTooltip();
+  }
+
+  /** Keep the selection on the same marker after markers[ix] was removed. */
+  function _reselectAfterRemoval(ix) {
+    if (activeMarkerIx == null) return;
+    if (activeMarkerIx === ix) setActiveMarkerIx(null);
+    else if (activeMarkerIx > ix) setActiveMarkerIx(activeMarkerIx - 1);
   }
 
   function _undoOne() {
@@ -4387,15 +4384,7 @@ document.addEventListener("DOMContentLoaded", () => {
             alignIx: entry.alignIx,
             markerArrayIx: ix,
           });
-          if (closeListeningMode) {
-            if (markers.length === 0) {
-              exitCloseListeningMode();
-            } else {
-              setActiveMarkerIx(
-                Math.min(activeMarkerIx || 0, markers.length - 1),
-              );
-            }
-          }
+          _reselectAfterRemoval(ix);
           redrawAllMarkers();
         }
         break;
@@ -4410,9 +4399,9 @@ document.addEventListener("DOMContentLoaded", () => {
           alignIx: entry.alignIx,
           markerArrayIx: insertIx,
         });
-        if (closeListeningMode) {
-          setActiveMarkerIx(insertIx);
-        }
+        // The restored marker comes back selected, so it is easy to spot.
+        setActiveMarkerIx(insertIx);
+        _setActiveRegionStart(null);
         redrawAllMarkers();
         break;
       }
@@ -4427,7 +4416,6 @@ document.addEventListener("DOMContentLoaded", () => {
           newAlignIx: entry.oldAlignIx,
         });
         redrawAllMarkers();
-        if (closeListeningMode) seekToActiveMarker();
         break;
       }
       case "fix-anchor":
@@ -4479,15 +4467,7 @@ document.addEventListener("DOMContentLoaded", () => {
             alignIx: entry.alignIx,
             markerArrayIx: ix,
           });
-          if (closeListeningMode) {
-            if (markers.length === 0) {
-              exitCloseListeningMode();
-            } else {
-              setActiveMarkerIx(
-                Math.min(activeMarkerIx || 0, markers.length - 1),
-              );
-            }
-          }
+          _reselectAfterRemoval(ix);
           redrawAllMarkers();
         }
         break;
@@ -4502,7 +4482,6 @@ document.addEventListener("DOMContentLoaded", () => {
           newAlignIx: entry.newAlignIx,
         });
         redrawAllMarkers();
-        if (closeListeningMode) seekToActiveMarker();
         break;
       }
       case "fix-anchor":
@@ -4641,7 +4620,7 @@ document.addEventListener("DOMContentLoaded", () => {
   //  - the press must land within MARKER_GRAB_PX of the line (the marker's own
   //    widened hit area, .ws-marker.draggable::before in default.css), and a
   //    drag starts only after MARKER_DRAG_THRESHOLD_PX of movement; less is a
-  //    click, which keeps the click's old meaning;
+  //    click, which selects the marker;
   //  - while dragging, a ghost line holds the original position and a label
   //    shows the shift; Esc cancels;
   //  - on release, a toast names the move and offers Undo, and the marker
@@ -4685,8 +4664,10 @@ document.addEventListener("DOMContentLoaded", () => {
   /**
    * The "Marker moved" toast: what moved and by how much, with Undo. `undoSteps`
    * is how many entries Undo pops (a run of Shift+arrow nudges is several).
+   * It sits in the gap below `file`'s waveform (the one dragged or nudged on),
+   * under where the marker (`alignIx`) landed.
    */
-  function _showMarkerMovedToast(shiftSec, undoSteps = 1) {
+  function _showMarkerMovedToast(shiftSec, undoSteps = 1, file = currentAudioIx, alignIx = null) {
     let toast = document.getElementById("marker-toast");
     if (!toast) {
       toast = document.createElement("div");
@@ -4711,14 +4692,35 @@ document.addEventListener("DOMContentLoaded", () => {
       _hideMarkerToast();
     });
     toast.append(text, undo);
-    // Sit just above the annotation ribbon (fixed to the bottom edge, and
-    // taller when it holds chips), not on it.
-    const ribbon = document.querySelector(".lh-v6-ribbon");
-    const ribbonTop = ribbon?.getBoundingClientRect().top;
-    toast.style.bottom =
-      ribbonTop > 0 && ribbonTop < window.innerHeight
-        ? `${Math.round(window.innerHeight - ribbonTop + 12)}px`
-        : "";
+    // In the gap between that waveform and the next one, under where the
+    // marker landed, kept inside the waveform's width at the far left and
+    // right (the user, 2026-12-07). Where the waveform's lower edge is off
+    // screen, just above the annotation ribbon instead.
+    const wfEl = file
+      ? document.querySelector(`#waveforms .waveform[data-ix='${CSS.escape(file)}']`)
+      : null;
+    const wr = wfEl?.getBoundingClientRect();
+    const ribbonTop = document.querySelector(".lh-v6-ribbon")?.getBoundingClientRect().top;
+    const floor = ribbonTop > 0 && ribbonTop < window.innerHeight ? ribbonTop : window.innerHeight;
+    if (wr && wr.bottom > 0 && wr.bottom < floor - 20) {
+      const mEl =
+        alignIx != null ? wfEl.querySelector(`.ws-marker[data-align-ix='${alignIx}']`) : null;
+      const mr = mEl?.getBoundingClientRect();
+      const half = toast.offsetWidth / 2;
+      const lo = Math.max(wr.left, 0) + half + 4;
+      const hi = Math.min(wr.right, window.innerWidth) - half - 4;
+      const want = mr ? mr.left + mr.width / 2 : wr.left + wr.width / 2;
+      const x = hi > lo ? Math.min(Math.max(want, lo), hi) : wr.left + wr.width / 2;
+      toast.classList.add("marker-toast-anchored");
+      toast.style.top = `${Math.round(wr.bottom)}px`;
+      toast.style.left = `${Math.round(x)}px`;
+      toast.style.bottom = "auto";
+    } else {
+      toast.classList.remove("marker-toast-anchored");
+      toast.style.top = "";
+      toast.style.left = "";
+      toast.style.bottom = `${Math.round(window.innerHeight - floor + 12)}px`;
+    }
     // Restart the entrance even when a toast is already showing.
     toast.classList.remove("marker-toast-show");
     void toast.offsetWidth;
@@ -4763,7 +4765,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const run = _nudgeRun;
       _nudgeRun = null;
       if (!run) return;
-      _showMarkerMovedToast(_markerShiftSec(run.file, run.fromIx, run.toIx), run.steps);
+      _showMarkerMovedToast(_markerShiftSec(run.file, run.fromIx, run.toIx), run.steps, run.file, run.toIx);
       _flashMarker(run.toIx);
     }, 700);
   }
@@ -4882,15 +4884,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!st) return;
     _markerDragState = null;
     if (!st.dragging) {
-      // A click on a marker: enter close listening with it, or, already in
-      // close listening, select it and seek there.
-      if (!closeListeningMode) {
-        enterCloseListeningMode(st.markerArrayIx);
-      } else {
-        setActiveMarkerIx(st.markerArrayIx);
-        redrawAllMarkers();
-        seekToActiveMarker();
-      }
+      // A click on a marker selects it and moves the playhead there.
+      selectMarker(st.markerArrayIx);
       return;
     }
     _endMarkerDragVisuals(st);
@@ -4908,10 +4903,11 @@ document.addEventListener("DOMContentLoaded", () => {
         true,
       );
       setActiveMarkerIx(st.markerArrayIx);
+      _setActiveRegionStart(null);
       redrawAllMarkers();
-      if (closeListeningMode) seekToActiveMarker();
+      updateMarkBtnTooltip();
       _flashMarker(newAlignIx);
-      _showMarkerMovedToast(_markerShiftSec(st.filename, st.startAlignIx, newAlignIx));
+      _showMarkerMovedToast(_markerShiftSec(st.filename, st.startAlignIx, newAlignIx), 1, st.filename, newAlignIx);
     } else {
       // Restore original position (no change)
       markers[st.markerArrayIx] = st.startAlignIx;
@@ -5018,8 +5014,17 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("fix-page-first").addEventListener("click", () => fixTransport("page-first"));
   document.getElementById("fix-page-last").addEventListener("click", () => fixTransport("page-last"));
 
-  // mark button — places a new marker, or removes the active marker when
-  // paused at one in close-listening mode
+  // Loop button: the L key's cycle (none → growing → set → none), its state
+  // shown on the button (engine/loop-view.js).
+  const loopBtn = document.getElementById("loop-btn");
+  if (loopBtn) {
+    // The one drawing of the loop sign; struck through on hover while set.
+    loopBtn.innerHTML = loopIconSvg({ size: 16, crossed: true });
+    loopBtn.addEventListener("click", () => loopKey());
+  }
+
+  // mark button — places a new marker, or removes the selected marker when
+  // paused at it
   document.getElementById("mark").addEventListener("click", function (e) {
     if (fixTransport("mark")) return;
     if (this.dataset.mode === "remove") {
@@ -5028,18 +5033,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     if (!currentAudioIx || !wavesurfers[currentAudioIx]) return;
-    let toMark = getClosestAlignmentIx();
-    const arrIx = markers.length;
-    markers.push(toMark);
-    persistMarkers();
-    _pushUndo(
-      { type: "marker-add", alignIx: toMark, markerArrayIx: arrIx },
-      true,
-    );
-    Object.keys(wavesurfers).forEach((ws) => {
-      const t = getCorrespondingTime(ws, toMark);
-      addMarker(ws, { time: t, color: "red", alignIx: toMark });
-    });
+    _placeMarker();
   });
   // normalize audio checkbox
   document.getElementById("normalize").checked = false;
@@ -5277,7 +5271,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let handled = true;
 
-    switch (e.code) {
+    // Letters by the character they type, not the key's position (e.code):
+    // on AZERTY the key labelled M is e.code "Semicolon", and "KeyM" types a
+    // comma. A key typing a non-Latin letter (Cyrillic, Greek) falls back to
+    // its position; a letter position typing punctuation binds nothing.
+    let code = e.code;
+    if (/^[a-z]$/i.test(e.key)) code = "Key" + e.key.toUpperCase();
+    else if (code.startsWith("Key") && !/^\p{L}$/u.test(e.key)) code = "";
+
+    switch (code) {
       case "ArrowUp": {
         // Switch to previous waveform (works in both modes)
         const visible = getVisibleWaveforms();
@@ -5293,7 +5295,7 @@ document.addEventListener("DOMContentLoaded", () => {
         break;
       }
       case "ArrowLeft": {
-        if (closeListeningMode && e.shiftKey && activeMarkerIx != null) {
+        if (e.shiftKey && _atSelectedMarker()) {
           // Nudge active marker left by constant time: Shift+Alt = 20ms, Shift = 100ms
           const delta = e.altKey ? smallMarkerNudge : bigMarkerNudge;
           const currentTime = getCorrespondingTime(
@@ -5322,10 +5324,8 @@ document.addEventListener("DOMContentLoaded", () => {
               _noteMarkerNudge(activeMarkerIx, oldIx, newIx);
             }
           }
-        } else if (closeListeningMode && _jumpCloseListening(-1)) {
-          // Jumped to the previous stop (marker or active-annotation region start).
         } else {
-          // Normal mode: seek backwards
+          // Seek backwards
           // plain=10s, Shift=5s, Shift+Alt=1s
           const delta = e.shiftKey ? (e.altKey ? 1 : 5) : 10;
           const ws = wavesurfers[currentAudioIx];
@@ -5338,7 +5338,7 @@ document.addEventListener("DOMContentLoaded", () => {
         break;
       }
       case "ArrowRight": {
-        if (closeListeningMode && e.shiftKey && activeMarkerIx != null) {
+        if (e.shiftKey && _atSelectedMarker()) {
           // Nudge active marker right by constant time: Shift+Alt = 20ms, Shift = 100ms
           const delta = e.altKey ? smallMarkerNudge : bigMarkerNudge;
           const currentTime = getCorrespondingTime(
@@ -5366,10 +5366,8 @@ document.addEventListener("DOMContentLoaded", () => {
             seekToActiveMarker();
             _noteMarkerNudge(activeMarkerIx, oldIx, newIx);
           }
-        } else if (closeListeningMode && _jumpCloseListening(1)) {
-          // Jumped to the next stop (marker or active-annotation region start).
         } else {
-          // Normal mode: seek forwards
+          // Seek forwards
           // plain=10s, Shift=5s, Shift+Alt=1s
           const delta = e.shiftKey ? (e.altKey ? 1 : 5) : 10;
           const ws = wavesurfers[currentAudioIx];
@@ -5436,26 +5434,7 @@ document.addEventListener("DOMContentLoaded", () => {
         break;
       }
       case "KeyM": {
-        // Add marker at current playback position
-        const toMark = getClosestAlignmentIx();
-        const arrIx = markers.length;
-        markers.push(toMark);
-        persistMarkers();
-        _pushUndo(
-          { type: "marker-add", alignIx: toMark, markerArrayIx: arrIx },
-          true,
-        );
-        if (closeListeningMode) {
-          // Make the newly added marker active
-          setActiveMarkerIx(markers.length - 1);
-          redrawAllMarkers();
-          seekToActiveMarker();
-        } else {
-          Object.keys(wavesurfers).forEach((ws) => {
-            const t = getCorrespondingTime(ws, toMark);
-            addMarker(ws, { time: t, color: "red", alignIx: toMark });
-          });
-        }
+        _placeMarker();
         break;
       }
       case "Delete":
@@ -5463,21 +5442,32 @@ document.addEventListener("DOMContentLoaded", () => {
         _deleteActiveMarker();
         break;
       }
-      case "KeyC": {
-        // Toggle close-listening mode
-        if (closeListeningMode) {
-          exitCloseListeningMode();
-        } else {
-          // Enter with the closest jump target (marker or active-annotation
-          // region start) at/before the current playback position.
-          enterCloseListeningMode(null);
-        }
+      // Previous / next marker or region start (ruling D1, 2026-12-06;
+      // provisional: the user may change these keys after trying them).
+      case "PageUp":
+      case "PageDown": {
+        _jumpToStop(code === "PageUp" ? -1 : 1);
+        break;
+      }
+      case "Home":
+      case "End": {
+        const ws = wavesurfers[currentAudioIx];
+        if (ws) ws.seekTo(code === "Home" ? 0 : 1);
         break;
       }
       case "Escape": {
-        if (closeListeningMode) {
-          exitCloseListeningMode();
-        }
+        // One thing per press: the loop first (growing or set), then the
+        // selection (the user, 2026-12-07).
+        if (removeLoop()) break;
+        if (_hasSelection()) clearSelection();
+        else handled = false;
+        break;
+      }
+      case "KeyL": {
+        // First L: a loop grows from the playhead (playback starts); second
+        // L: it is set and playback jumps back to its start; a further L
+        // starts a new one (engine/loop-view.js, the user's design 2026-12-07).
+        if (!loopKey()) handled = false;
         break;
       }
       case "Space":

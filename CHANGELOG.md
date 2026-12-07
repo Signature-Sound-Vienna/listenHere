@@ -1,5 +1,25 @@
 # Listen Here! CHANGELOG.md
 
+### 0.173.0 -- Listening controls, step 2b: the loop region in the listening view
+
+* Drag along a waveform's time ruler to draw a loop; it shows as a band on every recording, each mapped through its own alignment, with a loop sign at its foot, styled like the transport loop button (on a round blue disc: green and glowing when set, amber and pulsing while growing; struck through in red on hover, and a click removes the loop). Drawing or moving an end puts the playhead at the loop's start. Playback crossing its end from inside wraps to its start (played from after the end, it runs on). A click on the ruler still seeks. The ruler is the loop's in annotation mode too.
+* L loops by ear (the user's design, 2026-12-07): the first L starts playback and a loop grows from the playhead; the second sets it and jumps back to its start; the third removes it, playback carrying on; the fourth starts a new one. A loop button beside the marker button in the transport does the same, its state shown (amber and pulsing while growing; green with a soft glow on a disc like the play button's while set, struck through on hover since a click then removes the loop). While it grows, a jump forward keeps its start, a jump back pulls its end back, and a jump to before its start ends it. Esc removes the loop at any point, before it clears a selection. There is no "off" state in the listening view. PageUp and PageDown also stop at the start of a set loop.
+* The loop is correction mode's (0.165.0), on the reference timeline: a loop drawn in one view shows in the other.
+* Every annotation card ends in a loop button: it loops and plays the annotation, and lights while the loop is that annotation's; pressed again, the loop goes. Moving or replacing the loop puts it out.
+* The wrap is a seek, so it can click at the seam; correction mode wraps seamlessly inside its time-stretch player, which the listening view does not use. It needs the tab visible.
+* After a first look (the user, 2026-12-07): markers are back to 2 px, unselected ones at half strength, the selected one 3 px; the moved marker flashes twice, quickly and thinly; the "Marker moved" toast sits in the gap below the waveform, under the marker (kept inside the waveform's width); the restart option is called **Compare from marker** and fits on one line; the hover time box is drawn above the markers; the group dialog's tab bar no longer shows a scrollbar.
+* The loop sign is drawn for the app (an SVG in engine/loop-view.js, which also fills the transport button), not a font glyph. Correction mode does not show the transport loop button yet.
+* Testing: spec 65 new (13 tests).
+
+### 0.171.0 -- Listening controls, step 2: close listening becomes a marker selection
+
+* Close-listening mode, its checkbox, and the C key are gone. One marker or annotation region start is **selected** instead: clicking a marker selects it and moves the playhead there (it no longer switches a mode on); placing a marker selects it; PageUp/PageDown step through markers and region starts; a card click selects its first region start; Esc clears. The selected marker is drawn wider.
+* Delete/Backspace delete the selected marker at any time, leaving nothing selected. Paused at it, Shift(+Alt)+arrows nudge it and the Mark button removes it; elsewhere arrows always seek. Home/End go to the start/end.
+* **Compare from marker** (checkbox, off by default) keeps close listening's restart at the selected marker or region start.
+* A card click plays once: the region no longer loops (it looped only while close listening was on, which a marker click turned on unseen).
+* M on an existing marker selects it instead of stacking a duplicate. Letter shortcuts follow the typed character, so M works on AZERTY.
+* Testing: spec 07 rewritten as 07-marker-selection (22 tests).
+
 ### 0.169.0 -- Listening controls, step 1: markers always draggable, Revert moved, New group
 
 * Markers are always draggable; the **Drag Markers** checkbox and its hints are gone. A press must land within 6 px of the line and move 5 px to become a drag (less is a click). While dragging, a dashed line keeps the start and a label shows the shift; Esc cancels. After a move or a run of Shift+arrow nudges, a toast says how far the marker moved, with Undo, and the marker flashes.

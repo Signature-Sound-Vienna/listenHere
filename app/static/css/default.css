@@ -995,9 +995,26 @@ canvas {
   display: none !important;
 }
 
-/* Position hover time label just below the time-axis ticks */
+/* The hover plugin's own time label sits in WaveSurfer's shadow DOM, beneath
+   the overlay, so markers painted over it. It is hidden; .wf-hover-time draws
+   the same text on the overlay, above the markers (waveform-events.js). */
 #waveforms *::part(hover-label) {
-  margin-top: 18px;
+  display: none;
+}
+.wf-hover-time {
+  position: absolute;
+  top: 18px; /* just below the time-axis ticks, where the plugin put it */
+  z-index: 5; /* above the markers (3) and the loop band (1) */
+  padding: 2px 4px;
+  background: #000;
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.wf-hover-time[hidden] {
+  display: none;
 }
 
 /* Custom marker lines (replaces WaveSurfer v4 markers plugin) */
@@ -1310,6 +1327,48 @@ details {
 
 .transport-play:hover {
   background: rgba(255, 255, 255, 0.35);
+}
+
+/* The loop button (L): none = like the others; growing = amber, pulsing, a
+   loop being taken; set = on the play button's disc, green with a soft glow,
+   still: a loop in force. Hovered while set it shows struck through in the
+   Mark button's remove red, since a click removes the loop (as the band's
+   sign does). */
+#loop-btn {
+  border-radius: 50%; /* round in every state, its hover too, like the play disc */
+}
+#loop-btn[data-state="growing"] {
+  color: #fbbf24;
+  animation: loop-btn-growing 1.1s ease-in-out infinite;
+}
+@keyframes loop-btn-growing {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.75; }
+}
+#loop-btn[data-state="set"] {
+  color: #4ade80;
+  background: rgba(255, 255, 255, 0.2);
+}
+#loop-btn[data-state="set"] .loop-icon {
+  filter: drop-shadow(0 0 2px #22c55e);
+}
+#loop-btn[data-state="set"]:hover {
+  color: var(--color-danger-light, #fca5a5);
+  background: rgba(255, 255, 255, 0.35);
+}
+#loop-btn[data-state="set"]:hover .loop-icon {
+  filter: drop-shadow(0 0 2px #ef4444);
+}
+#loop-btn .loop-icon-strike {
+  display: none;
+}
+#loop-btn[data-state="set"]:hover .loop-icon-strike {
+  display: inline;
+}
+/* Correction mode gets the same loop later (its own session); until then
+   the button is the listening view's. */
+body.fix-mode-open #loop-btn {
+  display: none;
 }
 
 #mark[data-mode="remove"] {
@@ -1638,6 +1697,112 @@ label:has(> #show-tempo-curve:disabled) {
 
 .wf-overlays-inner .ws-marker {
   pointer-events: auto;
+}
+
+/* The loop region in the listening view (engine/loop-view.js). The ruler
+   strip lies over the tick band at the top of each waveform and takes drags
+   (a plain click there still seeks); markers stay above it. */
+.wf-loop-ruler {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 18px;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: col-resize;
+}
+/* The ruler is always the loop's, in annotation mode too (the user,
+   2026-12-07): an annotation region is drawn on the waveform below it. A
+   faint tint on hover shows where the ruler's zone ends. */
+.wf-loop-ruler:hover {
+  background: var(--color-loop-ruler-hover, rgba(37, 99, 235, 0.08));
+}
+/* The loop sign at the foot of the band, below the waveform (in the ruler
+   zone it hid the time axis; against the waveform it vanished: the user,
+   2026-12-07), on a small pill. It is a button: hovered it shows struck
+   through, clicked it removes the loop, as Esc does. */
+.wf-loop-icon {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: none;
+  border-radius: 50%;
+  /* The transport's set loop button in small (the user, 2026-12-07): the
+     play disc's white over the transport blue, a green glowing sign. */
+  background: linear-gradient(rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.2)), var(--color-link, #2563eb);
+  color: #4ade80;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+}
+.wf-loop-icon .loop-icon {
+  filter: drop-shadow(0 0 2px #22c55e);
+}
+.wf-loop-icon .loop-icon-strike {
+  display: none;
+}
+.wf-loop-icon:hover .loop-icon-strike {
+  display: inline;
+}
+.wf-loop-icon:hover {
+  color: var(--color-danger-light, #fca5a5);
+  background: linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)), var(--color-link, #2563eb);
+}
+.wf-loop-icon:hover .loop-icon {
+  filter: drop-shadow(0 0 2px #ef4444);
+}
+body.loop-drawing,
+body.loop-drawing * {
+  cursor: col-resize !important;
+}
+.wf-loop-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--color-loop-band, rgba(37, 99, 235, 0.12));
+  border-left: 2px solid var(--color-loop-edge, rgba(37, 99, 235, 0.75));
+  border-right: 2px solid var(--color-loop-edge, rgba(37, 99, 235, 0.75));
+  box-sizing: border-box;
+}
+/* A loop growing under L (first L pressed): it has a start but no end yet,
+   so no end line or end tab; it follows the playhead. */
+.wf-loop-band.wf-loop-growing {
+  border-right-color: transparent;
+}
+.wf-loop-band.wf-loop-growing .wf-loop-tab-end {
+  display: none;
+}
+/* Its sign as the transport button's while growing: amber, pulsing, no glow
+   (the disc stays steady). Hover still shows the strike: a click removes it. */
+.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover) {
+  color: #fbbf24;
+}
+.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover) .loop-icon {
+  filter: none;
+  animation: loop-btn-growing 1.1s ease-in-out infinite;
+}
+/* Grab tabs inside each end, over the ruler: where a press takes that end. */
+.wf-loop-tab {
+  position: absolute;
+  top: 0;
+  width: 6px;
+  height: 14px;
+  background: var(--color-loop-edge, rgba(37, 99, 235, 0.75));
+}
+.wf-loop-tab-start {
+  left: 0;
+  border-radius: 0 0 4px 0;
+}
+.wf-loop-tab-end {
+  right: 0;
+  border-radius: 0 0 0 4px;
 }
 
 /* correction overlay pointer-events managed via inline style in listen.js */
@@ -3169,9 +3334,12 @@ nav input[type="checkbox"]:focus-visible {
   padding-bottom: 0.1em;
 }
 
-/* Always-visible row (Close Listening) */
+/* Always-visible row ("Compare from marker"): the same type size as the
+   checkboxes in the panel bodies, so its label fits on one line. */
 #tools-always {
   margin-top: 0.03em;
+  font-size: var(--font-size-small);
+  white-space: nowrap;
 }
 
 #tools-panel.collapsed #tools-always {
@@ -3207,17 +3375,6 @@ nav input[type="checkbox"]:focus-visible {
   gap: 0.25em;
 }
 
-
-/* Close Listening checkbox */
-#close-listening-cb+label {
-  font-size: var(--font-size-medium);
-  color: var(--color-text-secondary, #334155);
-  cursor: pointer;
-}
-
-#close-listening-cb:checked+label {
-  color: var(--color-marker-active, #8b0000);
-}
 
 /* Mark button inside tools */
 #tools-body #mark {
@@ -3325,20 +3482,35 @@ nav input[type="checkbox"]:focus-visible {
 
 /* Draggable marker visual: thicker + handle bobble (centered vertically) */
 .ws-marker.draggable {
-  border-left-width: 3px !important;
   cursor: grab;
+}
+/* Unselected markers are paler, so the selected one (full strength, a little
+   wider) stands apart by tone as well as width (the user, 2026-12-07). */
+.ws-marker.draggable:not(.selected) {
+  opacity: 0.5;
 }
 
 .ws-marker.draggable::after {
   content: '';
   position: absolute;
   top: 50%;
-  left: -4px;
+  left: -3px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
   transform: translateY(-50%);
+}
+
+/* The selected marker (what Delete, Shift+arrows, and the Mark button's
+   remove act on): wider than the others, with a larger handle. */
+.ws-marker.selected {
+  border-left-width: 3px !important;
+}
+.ws-marker.selected::after {
+  left: -4px;
+  width: 8px;
+  height: 8px;
 }
 
 /* The marker's hit area: 6 px either side of the line (MARKER_GRAB_PX in
@@ -3388,10 +3560,10 @@ body.marker-dragging * {
 /* After a move: the marker flashes once. */
 @keyframes marker-flash {
   0%, 100% { box-shadow: none; }
-  35% { box-shadow: 0 0 0 3px currentColor; }
+  35% { box-shadow: 0 0 0 1px currentColor; }
 }
 .ws-marker.marker-flash {
-  animation: marker-flash 0.6s ease-out 2;
+  animation: marker-flash 0.3s ease-out 2; /* a quick double pulse */
 }
 
 /* "Marker moved +0.84 s · Undo", the same look as #fix-toast, but clickable. */
@@ -3419,6 +3591,14 @@ body.marker-dragging * {
   opacity: 0.95;
   transform: translateX(-50%) translateY(0);
   pointer-events: auto;
+}
+/* Anchored in the gap below the waveform the marker moved on: centred on the
+   gap line, rising 6 px into place. */
+#marker-toast.marker-toast-anchored {
+  transform: translate(-50%, calc(-50% + 6px));
+}
+#marker-toast.marker-toast-anchored.marker-toast-show {
+  transform: translate(-50%, -50%);
 }
 #marker-toast button {
   font: inherit;
@@ -4416,10 +4596,14 @@ body.marker-dragging * {
 .gm-tab-bar {
   display: flex;
   gap: 0;
-  border-bottom: 2px solid var(--color-border, #e2e8f0);
+  /* The bar's line is an inset shadow, which the active tab's underline paints
+     over. It used to be a border that each tab overlapped with margin-bottom:
+     -2px, and that 2 px overflow gave the bar a vertical scrollbar. */
+  box-shadow: inset 0 -2px 0 var(--color-border, #e2e8f0);
   padding: 0 18px;
   flex-shrink: 0;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .gm-tab {
@@ -4431,7 +4615,6 @@ body.marker-dragging * {
   cursor: pointer;
   border: none;
   border-bottom: 2px solid transparent;
-  margin-bottom: -2px;
   transition: color 0.15s, border-color 0.15s;
   display: flex;
   align-items: center;
@@ -6370,6 +6553,38 @@ body.fix-mode-open .lh-v6-pull-tab {
 .lh-v6-chip-tick {
   font-size: 10px;
   color: #22c55e;
+}
+
+/* Every card's loop button: the pill's right-hand segment, full height, a
+   large loop sign (the user, 2026-12-07). Lit while the loop is this
+   annotation's; pressed again, the loop goes. */
+.lh-v6-chip-loop {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  margin: -4px -10px -4px 2px; /* bleed over the chip's padding to its edge */
+  padding: 0 2px 0 0;
+  border: none;
+  border-left: 1px solid var(--color-border);
+  border-radius: 0 13px 13px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 21px; /* (the sign is an SVG now; kept for the fallback line height) */
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.lh-v6-chip-loop:hover {
+  opacity: 1;
+  background: var(--color-loop-band, rgba(37, 99, 235, 0.12));
+}
+.lh-v6-chip-loop.lh-v6-chip-loop-on {
+  opacity: 1;
+  background: var(--color-loop-edge, rgba(37, 99, 235, 0.75));
+  color: #fff;
 }
 
 .lh-v6-chip {

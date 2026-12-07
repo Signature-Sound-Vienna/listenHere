@@ -469,6 +469,9 @@
                 <svg class="icon-mark" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
                 <svg class="icon-mark-x" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/><line x1="3" y1="3" x2="21" y2="21" stroke="#1e40af" stroke-width="4" stroke-linecap="round"/><line x1="3" y1="3" x2="21" y2="21" stroke="#fca5a5" stroke-width="2.5" stroke-linecap="round"/></svg>
               </button>
+              <!-- Loop (L): none → growing → set → none. Its icon is filled in at
+                   load from loop-view.js's loopIconSvg, the one drawing of it. -->
+              <button id="loop-btn" class="transport-btn" data-state="none" title="Loop (L): start a loop here; press again to set it"></button>
               <button id="fix-page-last" class="transport-btn fix-only" title="Last page (End)">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5v14"/><path d="M3 5v14h10l5-7-5-7z"/><path d="M8 9l3 3-3 3"/></svg>
               </button>
@@ -568,8 +571,8 @@
                 <legend id="tools-header" title="Collapse / expand tools">Tools <span class="collapse-arrow">&#9662;</span></legend>
                 <span class="tools-row" id="tools-always">
                   <span>
-                    <input type="checkbox" id="close-listening-cb" title="Close-listening mode (restarts playback from currently active marker)"/>
-                    <label for="close-listening-cb" title="Close-listening mode (restarts playback from currently active marker)">Close listening</label>
+                    <input type="checkbox" id="restart-at-marker-cb" title="Compare from the marker: switching to another recording restarts at the selected marker (or annotation region start), instead of continuing from the same moment"/>
+                    <label for="restart-at-marker-cb" title="Compare from the marker: switching to another recording restarts at the selected marker (or annotation region start), instead of continuing from the same moment">Compare from marker</label>
                   </span>
                 </span>
                 <div id="tools-body" class="fieldset-body">

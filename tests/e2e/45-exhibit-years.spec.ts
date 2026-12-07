@@ -338,15 +338,42 @@ test.describe('45. The by-year explorer', () => {
     const c = await concerts(page);
     const longest = c.years.reduce((a: number, y: number) => (c.byYear[y].items > c.byYear[a].items ? y : a), c.years[0]);
     await page.locator(`.vp[data-viewport="0"] .yv-cell[data-year="${longest}"]`).click();
+    // Vertically, the lowest item's box against the list's content edge, in
+    // fractional pixels — as fitProgramme measures it — and not scrollHeight:
+    // Chromium and Firefox report a list sized to its own content, nothing
+    // clipped, as 1–2 whole pixels taller than its box (here and in 45.11).
+    // That walked Chromium two type steps smaller than needed and Firefox to
+    // the last step with the list flagged, so the step is checked too: the one
+    // the list settled on is the largest type that fits. Read once fitProgramme's
+    // second, settled pass (a frame later) has run.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const fit = await page.evaluate(() => {
       const vp = document.querySelector('.vp[data-viewport="0"]') as HTMLElement;
       const ov = vp.querySelector('.vp-view') as HTMLElement;
       const card = vp.querySelector('.yv-detail') as HTMLElement;
       const list = vp.querySelector('.yv-programme') as HTMLElement;
       const about = vp.querySelector('.yv-about') as HTMLElement;
+      const overrun = () =>
+        Math.max(...[...list.children].map((li) => li.getBoundingClientRect().bottom)) -
+        (list.getBoundingClientRect().bottom - parseFloat(getComputedStyle(list).paddingBottom));
+      const STEPS = ['', 'is-dense', 'is-denser', 'is-densest', 'is-finest'];
+      const step = Math.max(0, ...STEPS.map((s, i) => (s && list.classList.contains(s) ? i : 0)));
+      const listOverflow = overrun();
+      // One step looser, measured and put back: it must not fit.
+      let looserFits = false;
+      if (step > 0) {
+        const keep = list.className;
+        list.classList.remove(STEPS[step]);
+        if (STEPS[step - 1]) list.classList.add(STEPS[step - 1]);
+        looserFits = !(list.scrollWidth > list.clientWidth + 1 || overrun() > 0.01);
+        list.className = keep;
+      }
       return {
         items: list.children.length,
-        listOverflow: list.scrollHeight - list.clientHeight,
+        step: STEPS[step] || 'base',
+        looserFits,
+        flagged: list.dataset.overflow ?? null,
+        listOverflow,
         listWidthOverflow: list.scrollWidth - list.clientWidth,
         lastItemVisible:
           (list.lastElementChild as HTMLElement).getBoundingClientRect().right <=
@@ -357,7 +384,9 @@ test.describe('45. The by-year explorer', () => {
       };
     });
     expect(fit.items).toBe(c.byYear[longest].items);
-    expect(fit.listOverflow, 'the programme list scrolls or clips').toBeLessThanOrEqual(0);
+    expect(fit.listOverflow, 'the programme list scrolls or clips').toBeLessThanOrEqual(0.01);
+    expect(fit.flagged, 'the programme ran out of density steps').toBeNull();
+    expect(fit.looserFits, `the programme is set smaller than it needs (${fit.step})`).toBe(false);
     // Width too: `columns: 2` does not grow taller when it overflows, it spills
     // a third column off the right edge where nobody sees the items in it.
     expect(fit.listWidthOverflow, 'the programme spills a column off the edge').toBeLessThanOrEqual(0);
@@ -625,7 +654,8 @@ test.describe('45. The by-year explorer', () => {
       const body = vp.querySelector('.dyk-body') as HTMLElement;
       return {
         cardOverflow: detail.scrollHeight - detail.clientHeight,
-        listOverflow: list.scrollHeight - list.clientHeight,
+        listOverflow: Math.max(...[...list.children].map((li) => li.getBoundingClientRect().bottom)) -
+          (list.getBoundingClientRect().bottom - parseFloat(getComputedStyle(list).paddingBottom)),
         listFlagged: list.dataset.overflow ?? null,
         storyH: Math.round(dyk.getBoundingClientRect().height),
         storyScrolls: body.scrollHeight > body.clientHeight + 1,
@@ -634,7 +664,7 @@ test.describe('45. The by-year explorer', () => {
     });
     // The CARD itself never scrolls; the story inside it may.
     expect(state.cardOverflow, 'the card overflows').toBeLessThanOrEqual(0);
-    expect(state.listOverflow, 'the programme scrolls or clips').toBeLessThanOrEqual(0);
+    expect(state.listOverflow, 'the programme scrolls or clips').toBeLessThanOrEqual(0.01);
     expect(state.listFlagged, 'the programme ran out of density steps').toBeNull();
     // The story is never squeezed to a teasing sliver.
     expect(state.storyH).toBeGreaterThan(50);
@@ -656,13 +686,14 @@ test.describe('45. The by-year explorer', () => {
         const last = list.lastElementChild as HTMLElement;
         return {
           items: list.children.length,
-          heightOverflow: list.scrollHeight - list.clientHeight,
+          heightOverflow: Math.max(...[...list.children].map((li) => li.getBoundingClientRect().bottom)) -
+            (list.getBoundingClientRect().bottom - parseFloat(getComputedStyle(list).paddingBottom)),
           widthOverflow: list.scrollWidth - list.clientWidth,
           lastVisible: last.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1,
           flagged: list.dataset.overflow ?? null,
         };
       });
-      expect(shape.heightOverflow, `year ${y}: the programme clips vertically`).toBeLessThanOrEqual(0);
+      expect(shape.heightOverflow, `year ${y}: the programme clips vertically`).toBeLessThanOrEqual(0.01);
       expect(shape.widthOverflow, `year ${y}: the programme spills a column off the edge`).toBeLessThanOrEqual(0);
       expect(shape.lastVisible, `year ${y}: the programme's last item is off the card`).toBe(true);
       expect(shape.flagged, `year ${y}: the programme ran out of density steps`).toBeNull();
@@ -682,7 +713,8 @@ test.describe('45. The by-year explorer', () => {
       const detail = vp.querySelector('.yv-detail') as HTMLElement;
       return {
         items: list.children.length,
-        listOverflow: list.scrollHeight - list.clientHeight,
+        listOverflow: Math.max(...[...list.children].map((li) => li.getBoundingClientRect().bottom)) -
+          (list.getBoundingClientRect().bottom - parseFloat(getComputedStyle(list).paddingBottom)),
         listWidthOverflow: list.scrollWidth - list.clientWidth,
         lastItemVisible:
           (list.lastElementChild as HTMLElement).getBoundingClientRect().right <=
@@ -692,7 +724,7 @@ test.describe('45. The by-year explorer', () => {
       };
     });
     expect(card.items).toBe(c.byYear[fullest].items);
-    expect(card.listOverflow).toBeLessThanOrEqual(0);
+    expect(card.listOverflow).toBeLessThanOrEqual(0.01);
     expect(card.cardOverflow).toBeLessThanOrEqual(0);
     expect(card.flagged).toBeNull();
   });

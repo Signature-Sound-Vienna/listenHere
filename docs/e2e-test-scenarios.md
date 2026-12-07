@@ -298,19 +298,31 @@ Test fixtures assume a small collection of public-domain audio files (e.g. `audi
 
 ## 8. Alignment Correction (Drag Markers)
 
-The marker-drag **Fix alignment** mode (a Gaussian warp of a recording's grid around a dragged marker, with Narrow/Medium/Wide ranges and Ctrl+drag across all recordings; scenarios 8.3–8.6, 8.8, 8.9) was removed in 0.61.0 per ruling B4. Alignment correction is fix mode's (sections 41–43); "Enable dragging" only moves markers.
+The marker-drag **Fix alignment** mode (a Gaussian warp of a recording's grid around a dragged marker, with Narrow/Medium/Wide ranges and Ctrl+drag across all recordings; scenarios 8.3–8.6, 8.8, 8.9) was removed in 0.61.0 per ruling B4. Alignment correction is fix mode's (sections 41–43); dragging only moves markers. Since 2026-12-06 (ruling D4) markers are always draggable and the **Drag Markers** checkbox is gone; a move is made deliberate and salient instead.
 
-### 8.1 Enable drag mode
-- Check **Enable dragging** in Drag Markers fieldset
-- Expected: cursor changes to indicate drag mode active; hint tooltip appears on waveforms; no drag-mode radios or range fieldset exist
+### 8.1 Markers are always draggable
+- Add a marker
+- Expected: the marker carries the draggable look (thicker line, handle); no **Enable dragging** checkbox, Drag Markers fieldset, drag-mode radios, or range fieldset exist
 
 ### 8.2 Drag a marker
-- Add a marker; enable dragging; drag the marker on any waveform
-- Expected: marker position updates in real time; releases at new position; all other waveforms show corresponding new aligned position
+- Add a marker; press on it and drag on any waveform
+- Expected: marker position updates in real time, with a dashed ghost line at the start position and a shift label ("+0.84 s"); releases at the new position; all other waveforms show the corresponding new aligned position; a "Marker moved … Undo" toast appears and the marker flashes
 
-### 8.7 Revert alignment edits
-- Make marker edits and fix-mode corrections; click **Revert alignment edits**
-- Expected: markers return to the saved set, fix-mode corrections revert to the as-loaded record; the button is disabled until there is something to revert
+### 8.2b A small wobble is a click, not a drag
+- Press on a marker and move less than 5 px before releasing
+- Expected: no move is recorded (undo stays as it was); the click selects the marker as a click always has
+
+### 8.2c Esc cancels a drag
+- Start dragging a marker; press Esc before releasing
+- Expected: the marker returns to its start position; nothing is recorded; the ghost and label are gone
+
+### 8.2d The toast's Undo
+- Drag a marker; click **Undo** in the toast
+- Expected: the marker is back at its start position; the toast hides
+
+### 8.7 Revert to the alignment as loaded
+- Make marker edits and fix-mode corrections; click **Revert to the alignment as loaded…** (correction chooser footer, or a session's Edits panel)
+- Expected: markers return to the saved set, fix-mode corrections revert to the as-loaded record; the button is disabled until there is something to revert; it is not shown among the listening controls
 
 ### 8.8 Undo and redo
 - Add or move a marker; press Ctrl+Z, then Ctrl+Shift+Z
@@ -355,6 +367,10 @@ The marker-drag **Fix alignment** mode (a Gaussian warp of a recording's grid ar
 ### 9.9 Groups saved to JSON
 - Configure groups, save data, reload with saved JSON
 - Expected: same grouping configuration present after reload
+
+### 9.18 + New group
+- Open the group dialog; click **+ New group** twice; type a name; Apply
+- Expected: each new group scrolls into view with its empty name field focused (placeholder "New group"); typing names the focused group; on Apply the unnamed one becomes "Group 1"; Esc in the name field leaves the field, a second Esc closes
 
 ---
 

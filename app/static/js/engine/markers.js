@@ -1,7 +1,8 @@
 // engine/markers.js
 //
 // Marker rendering and interaction: draw the marker overlays on every waveform,
-// keep the active one highlighted, handle marker clicks, and persist the marker
+// keep the active one highlighted, keep marker clicks off the waveform
+// underneath (listen.js tells a click from a drag), and persist the marker
 // list into the alignment JSON.
 //
 // Holds NO state of its own — the marker list and the active index live in the
@@ -22,12 +23,10 @@ import {
   currentAudioIx,
   markers,
   activeMarkerIx,
-  setActiveMarkerIx,
   closeListeningMode,
   dragMarkersEnabled,
   loadedAlignmentJSON,
   getCorrespondingTime,
-  enterCloseListeningMode,
   seekCloseListeningTo,
   updateMarkBtnTooltip,
 } from "../listen.js";
@@ -78,7 +77,12 @@ export function addMarker(
   marker.className = "ws-marker";
   marker.dataset.time = time;
   marker.dataset.position = position;
-  if (alignIx != null) marker.dataset.alignIx = alignIx;
+  if (alignIx != null) {
+    marker.dataset.alignIx = alignIx;
+    // A user marker is draggable from birth (always, since ruling D4), so its
+    // widened hit area exists before any redraw toggles the class.
+    if (dragMarkersEnabled) marker.classList.add("draggable");
+  }
   marker.style.left = `${leftPx}px`;
   marker.style.color = color;
   if (label) {
@@ -87,37 +91,14 @@ export function addMarker(
     lbl.textContent = label;
     marker.appendChild(lbl);
   }
-  marker.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    _onMarkerClick(filename, marker);
-  });
+  // A click on a marker is listen.js's: the mousedown/mouseup pair on
+  // #waveforms tells a click (select) from a drag (move). Stop it here so the
+  // waveform underneath doesn't also take it as a click.
+  marker.addEventListener("click", (ev) => ev.stopPropagation());
   // Append to the overlay inner div (scrolls with the waveform)
   const overlayInner = waveformViews[filename]?.ow?.inner;
   (overlayInner || wfEl).appendChild(marker);
   return marker;
-}
-
-// Private to this module: the only caller is the click handler addMarker wires up.
-function _onMarkerClick(filename, markerEl) {
-  if (markerEl.dataset.position === "top") return;
-  const alignIxStr = markerEl.dataset.alignIx;
-  if (alignIxStr == null) return;
-  // If drag markers is enabled, let the mousedown handler on #waveforms
-  // handle it (start a drag instead of seeking/entering close-listening).
-  if (dragMarkersEnabled) return;
-  const alignmentIx = parseInt(alignIxStr);
-  const markerArrayIx = markers.indexOf(alignmentIx);
-  if (markerArrayIx > -1) {
-    if (closeListeningMode) {
-      setActiveMarkerIx(markerArrayIx);
-      redrawAllMarkers();
-      seekToActiveMarker();
-    } else {
-      enterCloseListeningMode(markerArrayIx);
-    }
-  } else {
-    console.error("Could not find marker with alignIx", alignmentIx);
-  }
 }
 
 export function seekToActiveMarker() {

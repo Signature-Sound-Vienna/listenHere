@@ -1,5 +1,12 @@
 # Listen Here! CHANGELOG.md
 
+### 0.169.0 -- Listening controls, step 1: markers always draggable, Revert moved, New group
+
+* Markers are always draggable; the **Drag Markers** checkbox and its hints are gone. A press must land within 6 px of the line and move 5 px to become a drag (less is a click). While dragging, a dashed line keeps the start and a label shows the shift; Esc cancels. After a move or a run of Shift+arrow nudges, a toast says how far the marker moved, with Undo, and the marker flashes.
+* **Revert alignment edits** left the listening controls. As **Revert to the alignment as loaded…** it is in the correction chooser's footer and, as before, in a correction session's Edits panel; its confirm says it also restores the markers.
+* **+ New group** scrolls the new group into view and focuses its empty name field (placeholder "New group"). On Apply an unnamed group becomes "Group N" and a repeated name gets a suffix. Esc in a field of the group dialog leaves the field; a second Esc closes.
+* Testing: 8.1, 8.2, 8.7 rewritten; 8.2b–8.2d, 8.7b, 9.18 new; 9.17 adjusted (two Escs). Specs 08, 09, 19, 22, 31 and 43.15/43.79 pass on both browsers. Full suite, both browsers: 1,482 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
 ### 0.167.1 -- Correction: no re-base onto a score whose length changed
 
 * The re-base across added or removed events is refused when the piece's length changed: a bar inserted or deleted, or a meter changed, shifts everything after it, and matching by score position would tie later events to the wrong music. Simulated on Werner Goebl's Fledermaus alignment, one inserted bar left 1,013 of 1,345 later events matched to the wrong bar, under the 90 % rule's reach. The #41 grace fix keeps the length and still re-bases (9 added, 0 removed).

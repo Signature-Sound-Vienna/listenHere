@@ -113,7 +113,7 @@ Once your audio files and alignment are loaded, the listening interface lets you
 
 ### Markers and close listening
 
-Markers drop at the current moment on every recording at once and are saved in the alignment file. With **Enable dragging** (under Tools → Drag Markers), markers can be moved by dragging.
+Markers drop at the current moment on every recording at once and are saved in the alignment file. Drag a marker to move it: press on the line and move a few pixels (a press without moving selects it). While dragging, a dashed line keeps the old position and a label shows the shift; **`Esc`** cancels. Afterwards a note says how far the marker moved, with **Undo**.
 
 Close-listening mode allows targeted navigation between markers and annotation regions:
 
@@ -147,7 +147,7 @@ When the alignment includes a score, **Tempo curve** draws each recording's temp
 
 When many recordings are loaded, you can organise them into named, coloured groups. Click **Group recordings** in the toolbar:
 
-- Create groups with **+ New Group**, optionally with a filename pattern (substring or regular expression) that matches recordings automatically.
+- Create groups with **+ New group** (a group left unnamed is called "Group 1", "Group 2", … when applied), optionally with a filename pattern (substring or regular expression) that matches recordings automatically.
 - **Drag and drop** recordings into, between, and out of groups (several at once with multi-select), or drag onto empty space to create a group.
 - Reorder, rename, recolour, or delete groups; click **Apply** to save.
 - **Grouping tabs** keep several independent groupings of the same recordings — say, one by year and another by orchestra. Switch between them with the pill buttons above the waveforms.
@@ -224,7 +224,7 @@ The score is shown **By page** or **Continuous** (Score → View). The continuou
 - Time rulers along the strip's edges show the recording's seconds, following the zoom; the ticks show faintly through them.
 - The correction screen remembers its settings across reloads (lanes, zoom, snap, playback, and so on, but not the speed). **Reset settings** restores the defaults without touching your corrections.
 
-Every correction can be undone and redone, and **Revert alignment edits** restores the original alignment. Corrections are saved in the alignment JSON with **Save data** (with the refill methods used, in `header.corrections.refill`) and resumed when the file is loaded again. The listening view, the tempo curve, and annotation regions all follow the corrected alignment.
+Every correction can be undone and redone, and **Revert to the alignment as loaded…** (in the correction chooser, and in a session's Edits panel) restores the original alignment and markers. Corrections are saved in the alignment JSON with **Save data** (with the refill methods used, in `header.corrections.refill`) and resumed when the file is loaded again. The listening view, the tempo curve, and annotation regions all follow the corrected alignment.
 
 ---
 

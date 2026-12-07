@@ -1004,8 +1004,31 @@ function _renderChooser(card) {
     list.appendChild(none);
   }
   s2.appendChild(list);
-  if (scoreless) card.append(head, s2);
-  else card.append(head, s1, s2);
+
+  // Revert lives here, not among the listening controls (ruling D3,
+  // 2026-12-06). It drives the nav's own #revert-all-btn (kept hidden on its
+  // shelf, borrowed into a session's Edits panel), so the enable state, the
+  // confirm, and the revert itself stay in one place.
+  const navRevert = document.getElementById("revert-all-btn");
+  const foot = document.createElement("div");
+  foot.className = "fix-chooser-foot";
+  const revert = document.createElement("button");
+  revert.type = "button";
+  revert.id = "fix-chooser-revert";
+  revert.className = "fix-chooser-revert";
+  revert.textContent = "Revert to the alignment as loaded…";
+  revert.disabled = !navRevert || navRevert.disabled;
+  revert.title = revert.disabled
+    ? "Nothing to revert: the alignment is as loaded"
+    : "Undo every alignment correction and restore the markers as loaded";
+  revert.addEventListener("click", () => {
+    navRevert?.click(); // confirms first; synchronous
+    _renderChooser(card); // the counts and this button's state follow
+  });
+  foot.appendChild(revert);
+
+  if (scoreless) card.append(head, s2, foot);
+  else card.append(head, s1, s2, foot);
   _fillChooserTotals();
 }
 

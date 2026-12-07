@@ -574,19 +574,14 @@
                 </span>
                 <div id="tools-body" class="fieldset-body">
                   <hr class="tools-divider"/>
-                  <fieldset id="drag-marker-fieldset" class="collapsible-fieldset">
-                    <legend title="Collapse / expand marker adjustment settings">Drag Markers <span class="collapse-arrow">&#9662;</span></legend>
-                    <div class="fieldset-body">
-                      <span>
-                        <input type="checkbox" id="drag-markers-cb" title="Enable marker dragging"/>
-                        <label for="drag-markers-cb" title="Enable marker dragging">Enable dragging</label>
-                      </span>
-                    </div>
-                  </fieldset>
-                  <hr class="tools-divider"/>
                   <button id="undo-btn" disabled title="Undo last action (Ctrl+Z)">Undo</button>
                   <button id="redo-btn" disabled title="Redo last action (Ctrl+Shift+Z)">Redo</button>
-                  <button id="revert-all-btn" disabled title="Revert all manual edits to the original alignment">Revert alignment edits</button>
+                  <!-- Revert is not a listening control (ruling D3, 2026-12-06): it
+                       waits here, hidden, and shows in a correction session's Edits
+                       panel (fix-mode.js borrows it) and in the correction chooser. -->
+                  <span id="nav-loan-shelf" hidden>
+                    <button id="revert-all-btn" disabled title="Revert to the alignment as loaded: undoes every alignment correction and restores the markers as loaded">Revert to the alignment as loaded…</button>
+                  </span>
                   <button id="fix-chooser-open" hidden title="Correct the alignment (experimental): the score against the reference recording first, then each recording against the reference">Correct alignment…</button>
                 </div>
               </fieldset>

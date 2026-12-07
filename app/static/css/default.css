@@ -3323,30 +3323,6 @@ nav input[type="checkbox"]:focus-visible {
   filter: brightness(0.93);
 }
 
-/* Drag markers pulse animation */
-@keyframes tools-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--color-link-shadow, rgba(59, 130, 246, 0.5));
-  }
-
-  70% {
-    box-shadow: 0 0 0 6px var(--color-link-shadow-fade, rgba(59, 130, 246, 0));
-  }
-
-  100% {
-    box-shadow: 0 0 0 0 var(--color-link-shadow-fade, rgba(59, 130, 246, 0));
-  }
-}
-
-#drag-marker-fieldset.pulse-hint {
-  animation: tools-pulse 0.6s ease-out 2;
-  border-color: var(--color-link, #3b82f6);
-}
-
-#drag-marker-fieldset.pulse-hint>legend {
-  color: var(--color-link-hover, #2563eb);
-}
-
 /* Draggable marker visual: thicker + handle bobble (centered vertically) */
 .ws-marker.draggable {
   border-left-width: 3px !important;
@@ -3365,10 +3341,94 @@ nav input[type="checkbox"]:focus-visible {
   transform: translateY(-50%);
 }
 
+/* The marker's hit area: 6 px either side of the line (MARKER_GRAB_PX in
+   listen.js), so a press near the line lands on the marker, not on the
+   waveform beneath it, and a press further off is an ordinary waveform click. */
+.ws-marker.draggable::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -7px;
+  width: 12px;
+}
+
 /* Grabbing cursor during marker drag */
 body.marker-dragging,
 body.marker-dragging * {
   cursor: grabbing !important;
+}
+
+/* While dragging: the original position stays as a faint dashed line, and a
+   label at the marker shows the shift ("+0.84 s"). */
+.ws-marker-ghost {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 0;
+  border-left: 2px dashed var(--color-marker-ghost, rgba(220, 38, 38, 0.45));
+  z-index: 3;
+  pointer-events: none;
+}
+.ws-marker-shift {
+  position: absolute;
+  top: 50%;
+  transform: translate(8px, -50%);
+  z-index: 4;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--color-text, #1f2937);
+  color: var(--color-bg, #fff);
+}
+
+/* After a move: the marker flashes once. */
+@keyframes marker-flash {
+  0%, 100% { box-shadow: none; }
+  35% { box-shadow: 0 0 0 3px currentColor; }
+}
+.ws-marker.marker-flash {
+  animation: marker-flash 0.6s ease-out 2;
+}
+
+/* "Marker moved +0.84 s · Undo", the same look as #fix-toast, but clickable. */
+#marker-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+  padding: 0.45em 0.6em 0.45em 1em;
+  border-radius: 8px;
+  background: var(--color-text, #1f2937);
+  color: var(--color-bg, #fff);
+  font-size: var(--font-size-small, 0.9em);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+#marker-toast.marker-toast-show {
+  opacity: 0.95;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+#marker-toast button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.15em 0.6em;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 
 /* === Alignment panel (embedded in listen page) === */
@@ -7636,6 +7696,16 @@ body.lh-v6-drawer-open .drawer-btns {
 }
 .fix-chooser-locked .fix-chooser-list {
   opacity: 0.55;
+}
+.fix-chooser-foot {
+  margin-top: 0.7em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--color-waveform-border, #ccc);
+  display: flex;
+  justify-content: flex-end;
+}
+.fix-chooser-revert {
+  font-size: 0.85em;
 }
 
 #fix-mode {

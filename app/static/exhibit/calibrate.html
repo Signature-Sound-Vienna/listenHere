@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <!-- The exhibit's own kiosk viewport, so the page measures what the exhibit gets. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Exhibit calibration</title>
+  <style>
+    /* Calibration page for fitting the exhibit to a real screen (2026-12-11, for
+     * the Monday visits to the museum). Standalone: it imports only the palettes
+     * from themes.js, so it runs even if the exhibit itself is broken.
+     *
+     * Everything is TOUCH-OPERABLE (steppers, selects, no typing: the rig may
+     * have no keyboard) and PAGED by tabs rather than scrolled, because native
+     * touch scrolling does not pass a CSS rotation (split-layout spike A). */
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    body {
+      background: var(--ex-texture, none), var(--ex-bg, #0b0b0c);
+      background-repeat: var(--ex-texture-repeat, no-repeat), no-repeat;
+      background-size: var(--ex-texture-size, auto), auto;
+      color: var(--ex-text, #f2f2f4);
+      font: 16px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-user-select: none; user-select: none;
+    }
+    #stage {
+      position: fixed; left: 0; top: 0; transform-origin: 0 0;
+      display: flex; flex-direction: column; touch-action: none;
+    }
+    header {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      padding: 8px 10px; background: rgba(0,0,0,0.35);
+      border-bottom: 1px solid var(--ex-border-strong, #3a3a44);
+    }
+    header .summary { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.85; font-size: 15px; }
+    button, select {
+      font: inherit; color: inherit; min-height: 44px; padding: 0 14px;
+      background: var(--ex-card, #26262c); border: 1px solid var(--ex-border-strong, #3a3a44);
+      border-radius: 8px;
+    }
+    button.on { background: var(--ex-accent, #2f4d70); color: var(--ex-on-accent, #fff); border-color: var(--ex-accent-border, #5f86b4); }
+    main { flex: 1; overflow: auto; padding: 12px 14px; box-sizing: border-box; }
+    section { display: none; }
+    section.on { display: block; }
+    h2 { font-size: 18px; margin: 4px 0 8px; font-weight: 600; }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+    .box { background: rgba(0,0,0,0.25); border: 1px solid var(--ex-border, #26262c); border-radius: 10px; padding: 10px 12px; }
+    .note { font-size: 14px; opacity: 0.75; max-width: 60ch; }
+    table.kv td { padding: 2px 10px 2px 0; font-variant-numeric: tabular-nums; vertical-align: top; }
+    table.kv td:first-child { opacity: 0.7; }
+    .ua { font-size: 12px; opacity: 0.6; max-width: 70ch; word-break: break-all; }
+    .stepper { display: flex; align-items: center; gap: 4px; margin: 4px 0; }
+    .stepper .lab { min-width: 13ch; opacity: 0.8; }
+    .stepper .val { min-width: 9ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .stepper button { min-width: 52px; padding: 0 6px; }
+    .big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    /* Scale tab: the tape bar, the card, and the ruler, all drawn from mm/px. */
+    .tape { position: relative; height: 46px; background: #fff; color: #000; margin: 6px 0 2px; }
+    .tape i { position: absolute; top: 0; width: 1px; background: #000; }
+    .tape b { position: absolute; top: 24px; font: 600 12px/1 system-ui, sans-serif; transform: translateX(-50%); }
+    .card {
+      border: 2px solid #ffd24a; border-radius: 3.18mm; box-sizing: border-box;
+      display: flex; align-items: center; justify-content: center; color: #ffd24a; font-size: 14px;
+    }
+    .ruler { position: relative; height: 40px; background: #fffbe8; color: #000; }
+    .ruler i { position: absolute; top: 0; width: 1px; background: #000; }
+
+    /* Pixels tab. */
+    .patch { width: 160px; height: 160px; image-rendering: pixelated; }
+    .patches figure { margin: 0; text-align: center; font-size: 13px; }
+
+    /* Type tab. */
+    /* Fixed layout, so the big sizes clip inside their column instead of
+     * widening the table past a 1080 px half. */
+    table.type { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    table.type col.hd { width: 250px; }
+    table.type th { font: 600 13px/1.2 system-ui, sans-serif; text-align: left; padding: 4px 8px; opacity: 0.8; overflow: hidden; white-space: nowrap; }
+    table.type td { padding: 3px 8px; white-space: nowrap; overflow: hidden; }
+    table.type td.hd { font: 13px/1.2 system-ui, sans-serif; opacity: 0.8; font-variant-numeric: tabular-nums; }
+    table.type tr.now td.hd { color: var(--ex-accent-border, #5f86b4); opacity: 1; }
+    .cell { color: var(--ex-label, #cfcfd8); }
+    .halo { text-shadow: var(--ex-glow, 0 1px 2px #000, 0 0 6px #000); }
+    .plate {
+      font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      font-weight: 600; letter-spacing: 0.01em;
+    }
+    .plate span { padding: 0 5px 1px; border-radius: 3px; background: color-mix(in srgb, var(--ex-surface, #141417) 90%, transparent); }
+    .fonts td { padding: 1px 10px 1px 0; font-size: 14px; }
+
+    /* Faces tab. */
+    .faces { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; padding: 14px; border-radius: 10px; }
+    .faces figure { margin: 0; text-align: center; font: 12px/1.3 system-ui, sans-serif; }
+    .disc { border-radius: 50%; background-size: cover; background-position: center; margin: 0 auto 6px; }
+    .disc.ring { box-shadow: var(--ex-strap-disc-shadow, 0 0 0 2px #c9a24f); }
+
+    /* Touch tab. */
+    #touchArea { position: relative; min-height: 520px; border: 1px dashed var(--ex-border-strong, #3a3a44); border-radius: 10px; }
+    .tgt {
+      position: absolute; border-radius: 50%; border: 2px solid var(--ex-accent-border, #5f86b4);
+      box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 11px;
+    }
+    .hit { position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; border-radius: 50%; background: #ff4d6d; pointer-events: none; }
+
+    /* Colour tab. */
+    .sw { width: 150px; height: 130px; border-radius: 10px; padding: 8px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border: 2px solid transparent; }
+    .sw.cur { border-color: var(--ex-accent-border, #e0c27a); }
+    .sw .t1 { font-size: 18px; }
+    .sw .t2 { font: 12px/1.2 system-ui, sans-serif; opacity: 0.85; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <header id="tabs"></header>
+    <main id="panels"></main>
+  </div>
+  <script type="module">
+    import { PALETTES } from "./themes.js";
+
+    // ---- state (persisted on the device, so the rig keeps its calibration) ----
+    const KEY = "exhibitCalibrate";
+    const params = new URLSearchParams(location.search);
+    const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const S = Object.assign({
+      tab: "screen", rot: 0, theme: "salon",
+      widthCm: 60, heightCm: 108,      // the museum monitor (2026-10-20: 60 × 108 cm, portrait)
+      distanceCm: 60, mmPerPx: null,   // null = use the estimate from the physical size
+      tapeMm: null, sample: 0, ground: "surface", weight: 400, tryFont: "Segoe UI",
+      face: "nelsons", ring: true, faceGround: "strap", base: null,
+    }, saved);
+    for (const k of ["rot", "theme", "tab"]) if (params.has(k)) S[k] = k === "rot" ? +params.get(k) : params.get(k);
+    const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+    // ---- theme: the exhibit's palette tokens on :root (real colours and fonts) ----
+    const palette = PALETTES[S.theme] || PALETTES.salon;
+    for (const [k, v] of Object.entries(palette.tokens)) document.documentElement.style.setProperty(k, v);
+    const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (S.base) document.documentElement.style.setProperty("--ex-bg", S.base);
+
+    // ---- tiny DOM helper ----
+    function h(tag, attrs = {}, ...kids) {
+      const el = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+        else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+        else if (v != null) el.setAttribute(k, v);
+      }
+      for (const kid of kids.flat()) if (kid != null) el.append(kid.nodeType ? kid : String(kid));
+      return el;
+    }
+    const fmt = (x, d = 2) => (x == null || !isFinite(x) ? "—" : x.toFixed(d));
+
+    // ---- geometry: the physical scale ----
+    // The estimate pairs the screen's long side in CSS px with the monitor's
+    // long side in cm, whatever way round the OS reports it.
+    function estimate() {
+      const longPx = Math.max(screen.width, screen.height), shortPx = Math.min(screen.width, screen.height);
+      const longMm = Math.max(S.widthCm, S.heightCm) * 10, shortMm = Math.min(S.widthCm, S.heightCm) * 10;
+      return { long: longMm / longPx, short: shortMm / shortPx };
+    }
+    const mmPerPx = () => S.mmPerPx ?? (estimate().long + estimate().short) / 2;
+    const mm = (px) => px * mmPerPx();
+    const px = (mmv) => mmv / mmPerPx();
+    // Visual angle in arcminutes of a size at the reading distance.
+    const arcmin = (sizeMm) => 2 * Math.atan(sizeMm / 2 / (S.distanceCm * 10)) * (180 / Math.PI) * 60;
+    const ppi = () => 25.4 / (mmPerPx() / devicePixelRatio);
+
+    // ---- stage rotation, as the exhibit's stageRotation does it (integer offsets) ----
+    function place() {
+      const st = document.getElementById("stage"), W = innerWidth, H = innerHeight, r = ((S.rot % 360) + 360) % 360;
+      const side = r === 90 || r === 270;
+      st.style.width = (side ? H : W) + "px";
+      st.style.height = (side ? W : H) + "px";
+      st.style.transform = {
+        0: "none",
+        90: `translate(${W}px, 0) rotate(90deg)`,
+        180: `translate(${W}px, ${H}px) rotate(180deg)`,
+        270: `translate(0, ${H}px) rotate(270deg)`,
+      }[r];
+      st.dataset.w = side ? H : W;
+    }
+    const stageW = () => +document.getElementById("stage").dataset.w || innerWidth;
+
+    // ---- stepper: touch-only numeric input ----
+    function stepper(label, get, set, steps, digits = 0, unit = "") {
+      const val = h("span", { class: "val" });
+      const show = () => { val.textContent = fmt(get(), digits) + (unit ? " " + unit : ""); };
+      const btn = (d) => h("button", { onclick: () => { set(+(get() + d).toFixed(6)); save(); render(); } }, (d > 0 ? "+" : "−") + Math.abs(d));
+      const el = h("div", { class: "stepper" }, h("span", { class: "lab" }, label),
+        ...steps.slice().reverse().map((d) => btn(-d)), val, ...steps.map((d) => btn(d)));
+      show();
+      return el;
+    }
+
+    // ---- tabs ----
+    const TABS = [
+      ["screen", "Screen"], ["scale", "Scale"], ["pixels", "Pixels"], ["type", "Type"],
+      ["faces", "Faces"], ["touch", "Touch"], ["colour", "Colour"],
+    ];
+    function header() {
+      const el = document.getElementById("tabs");
+      el.replaceChildren(
+        ...TABS.map(([id, name]) => h("button", { class: S.tab === id ? "on" : null, onclick: () => { S.tab = id; save(); render(); } }, name)),
+        h("button", { title: "Rotate the page a quarter turn", onclick: () => { S.rot = (S.rot + 90) % 360; save(); place(); render(); } }, `⟳ ${S.rot}°`),
+        h("button", { onclick: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()) }, "Full screen"),
+        h("span", { class: "summary" },
+          `dpr ${devicePixelRatio} · ${screen.width}×${screen.height} · ${fmt(mmPerPx(), 3)} mm/px${S.mmPerPx == null ? " (est.)" : ""} · ${fmt(ppi(), 0)} ppi`),
+      );
+    }
+
+    // ---- Screen: what the browser reports ----
+    function tabScreen() {
+      const mq = (q) => (matchMedia(q).matches ? "yes" : "no");
+      const est = estimate();
+      const rows = [
+        ["devicePixelRatio", devicePixelRatio],
+        ["screen (CSS px)", `${screen.width} × ${screen.height}`],
+        ["screen (device px)", `${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`],
+        ["available", `${screen.availWidth} × ${screen.availHeight}`],
+        ["window inner", `${innerWidth} × ${innerHeight}`],
+        ["window outer", `${outerWidth} × ${outerHeight}`],
+        ["visual viewport", visualViewport ? `${fmt(visualViewport.width, 0)} × ${fmt(visualViewport.height, 0)} @ ${visualViewport.scale}` : "—"],
+        ["orientation", screen.orientation ? `${screen.orientation.type} ${screen.orientation.angle}°` : "—"],
+        ["touch points", navigator.maxTouchPoints],
+        ["pointer coarse / fine", `${mq("(pointer: coarse)")} / ${mq("(pointer: fine)")}`],
+        ["any-pointer coarse", mq("(any-pointer: coarse)")],
+        ["hover", mq("(hover: hover)")],
+        ["colour gamut p3", mq("(color-gamut: p3)")],
+        ["reduced motion", mq("(prefers-reduced-motion: reduce)")],
+        ["page rotation", `${S.rot}°`],
+      ];
+      return h("section", { class: "on" },
+        h("div", { class: "row" },
+          h("div", { class: "box" }, h("h2", {}, "The browser reports"),
+            h("table", { class: "kv" }, rows.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, String(v))))),
+            h("p", { class: "ua" }, navigator.userAgent)),
+          h("div", { class: "box" }, h("h2", {}, "Physical size"),
+            stepper("monitor width", () => S.widthCm, (v) => (S.widthCm = v), [0.5, 5], 1, "cm"),
+            stepper("monitor height", () => S.heightCm, (v) => (S.heightCm = v), [0.5, 5], 1, "cm"),
+            stepper("reading distance", () => S.distanceCm, (v) => (S.distanceCm = Math.max(10, v)), [5, 20], 0, "cm"),
+            h("p", {}, `Estimate: ${fmt(est.long, 4)} mm/px along the long side, ${fmt(est.short, 4)} along the short side.`),
+            h("p", {}, h("span", { class: "big" }, `${fmt(mmPerPx(), 4)} mm/px`), ` · ${fmt(ppi(), 1)} ppi · one pixel = ${fmt(arcmin(mm(1)), 2)}′ at ${S.distanceCm} cm`),
+            h("p", { class: "note" },
+              "devicePixelRatio is the OS scaling times the browser zoom. On a 1920×1080 panel the exhibit is designed for 1: " +
+              "anything else means the page is resampled. Normal acuity resolves about 1′, so a pixel much larger than that shows as a grid."),
+            h("p", { class: "note" }, "The Scale tab corrects the estimate with a tape measure, a card, or a ruler held on the glass."))));
+    }
+
+    // ---- Scale: measure on the glass ----
+    function tabScale() {
+      const W = stageW() - 40;
+      const barPx = W >= 1040 ? 1000 : 500;
+      const tape = h("div", { class: "tape", style: { width: barPx + "px" } });
+      for (let x = 0; x <= barPx; x += 10) {
+        const major = x % 100 === 0;
+        tape.append(h("i", { style: { left: x + "px", height: major ? "22px" : x % 50 === 0 ? "14px" : "8px" } }));
+        if (major) tape.append(h("b", { style: { left: x + "px" } }, x));
+      }
+      // ISO/IEC 7810 ID-1 (any bank or ID card): 85.60 × 53.98 mm, 3.18 mm corners.
+      const card = h("div", { class: "card", style: { width: px(85.6) + "px", height: px(53.98) + "px", borderRadius: px(3.18) + "px" } }, "85.60 × 53.98 mm card");
+      const rulerMm = Math.min(200, Math.floor(mm(W)));
+      const ruler = h("div", { class: "ruler", style: { width: px(rulerMm) + "px" } });
+      for (let m = 0; m <= rulerMm; m++) ruler.append(h("i", { style: { left: px(m) + "px", height: m % 10 === 0 ? "30px" : m % 5 === 0 ? "20px" : "10px" } }));
+      const tapeMm = S.tapeMm ?? Math.round(barPx * mmPerPx());
+      return h("section", { class: "on" },
+        h("div", { class: "box" }, h("h2", {}, `1. Tape: this bar is exactly ${barPx} CSS px`), tape,
+          stepper("bar measures", () => S.tapeMm ?? tapeMm, (v) => (S.tapeMm = v), [1, 10], 0, "mm"),
+          h("button", { onclick: () => { S.mmPerPx = (S.tapeMm ?? tapeMm) / barPx; save(); render(); } }, `Use the tape: ${fmt((S.tapeMm ?? tapeMm) / barPx, 4)} mm/px`),
+          h("p", { class: "note" }, "The most precise of the three: measure the bar end to end, step the value to match, then Use.")),
+        h("div", { class: "row", style: { marginTop: "12px" } },
+          h("div", { class: "box" }, h("h2", {}, "2. Card"), card,
+            h("p", { class: "note" }, "Lay a bank card on the outline and step mm/px until it matches.")),
+          h("div", { class: "box" }, h("h2", {}, "mm/px"),
+            stepper("fine", () => mmPerPx(), (v) => (S.mmPerPx = v), [0.001, 0.01], 4),
+            h("button", { onclick: () => { S.mmPerPx = null; S.tapeMm = null; save(); render(); } }, "Back to the estimate"))),
+        h("div", { class: "box", style: { marginTop: "12px" } }, h("h2", {}, `3. Ruler: ${rulerMm} mm at the current scale`), ruler));
+    }
+
+    // ---- Pixels: is anything resampling the page? ----
+    function patch(kind) {
+      const c = h("canvas", { class: "patch", width: 160, height: 160 });
+      const g = c.getContext("2d");
+      g.fillStyle = "#000"; g.fillRect(0, 0, 160, 160); g.fillStyle = "#fff";
+      for (let y = 0; y < 160; y++) for (let x = 0; x < 160; x++) {
+        const on = { checker: (x + y) % 2, vlines: x % 2, hlines: y % 2, v2: (x >> 1) % 2, h2: (y >> 1) % 2 }[kind];
+        if (on) g.fillRect(x, y, 1, 1);
+      }
+      return c;
+    }
+    function tabPixels() {
+      // The canvases are 160 backing px drawn at 160 CSS px: crisp only at dpr 1.
+      // At other ratios the patches themselves resample, which is the point.
+      const fig = (el, cap) => h("figure", {}, el, h("div", {}, cap));
+      const solid = (c, cap) => fig(h("div", { class: "patch", style: { background: c } }), cap);
+      return h("section", { class: "on" },
+        h("div", { class: "row patches" },
+          fig(patch("checker"), "1 px checker"), fig(patch("vlines"), "1 px columns"), fig(patch("hlines"), "1 px rows"),
+          fig(patch("v2"), "2 px columns"), fig(patch("h2"), "2 px rows"),
+          solid("#bcbcbc", "50 % light, sRGB #bcbcbc"), solid("#808080", "#808080")),
+        h("p", { class: "note" },
+          "Up close, every patch should show clean black and white lines. Grey mush, coloured fringes, or moiré bands mean something " +
+          "scales the page: OS scaling, browser zoom, a non-native panel mode, or a rotation landing between pixels. Try each rotation. " +
+          "From a few metres the 1 px patches should blend to about the light grey, not the middle one."),
+        h("div", { class: "box", style: { marginTop: "10px", fontFamily: "var(--ex-font)" } },
+          [10, 12, 14].map((s) => h("div", { style: { fontSize: s + "px" } }, `${s}px  Il1| O0 rn m · Prêtre · Introduction · Exposition`))));
+    }
+
+    // ---- Type: sizes against the reading distance ----
+    // The exhibit's sizes today: section labels 0.6rem (9.6 px), strip captions
+    // 0.68rem (10.9 px), the plate label 13 px (stripLabelSize), body 16 px.
+    const NOW = { 9.6: "section labels", 10.9: "strip captions", 13: "plate label", 16: "body" };
+    const SIZES = [9.6, 10.9, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32];
+    const SAMPLES = ["Introduction · Exposition", "Georges Prêtre · 2010", "Wiener Philharmoniker", "Nelsons · Muti · Thielemann"];
+    const GROUNDS = { surface: "var(--ex-surface)", panel: "var(--ex-panel)", "ribbon pink": "#cc77dd", "ribbon sand": "#cdbf9e", "ribbon cyan": "#22c4e0" };
+    const TRY_FONTS = ["Segoe UI", "Arial", "Verdana", "Tahoma", "Calibri", "Helvetica Neue", "Georgia",
+      "Palatino Linotype", "Iowan Old Style", "Book Antiqua", "Times New Roman", "DejaVu Sans", "Noto Sans",
+      "Roboto", "Open Sans", "Source Sans 3", "Ubuntu"];
+    const familiesOf = (stack) => stack.split(",").map((s) => s.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
+    const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "-apple-system", "ui-serif", "ui-sans-serif", "ui-monospace", "BlinkMacSystemFont"]);
+    // A family is installed if text set in it measures differently from the
+    // same text in each fallback alone (the usual canvas probe).
+    function installed(fam) {
+      const g = document.createElement("canvas").getContext("2d"), t = "mmmmmmmmmmlli WW@#ÄÉß 0123";
+      return ["monospace", "serif", "sans-serif"].some((base) => {
+        g.font = `72px ${base}`; const a = g.measureText(t).width;
+        g.font = `72px "${fam}", ${base}`; return g.measureText(t).width !== a;
+      });
+    }
+    function fontReport(title, stack) {
+      const fams = familiesOf(stack);
+      const first = fams.find((f) => GENERIC.has(f) || installed(f));
+      return h("div", { class: "box" }, h("h2", {}, title),
+        h("table", { class: "fonts" }, fams.map((f) => h("tr", {},
+          h("td", { style: { fontFamily: `"${f}"` } }, f),
+          h("td", {}, GENERIC.has(f) ? "generic" : installed(f) ? "installed" : "missing"),
+          h("td", {}, f === first ? "← renders" : "")))));
+    }
+    function tabType() {
+      const sample = SAMPLES[S.sample % SAMPLES.length];
+      const ground = GROUNDS[S.ground] || GROUNDS.surface;
+      const cols = [
+        ["Theme serif", { fontFamily: "var(--ex-font)", fontWeight: S.weight }, ""],
+        ["+ halo (shipped)", { fontFamily: "var(--ex-font)", fontWeight: S.weight }, "halo"],
+        ["Plate sans 600", {}, "plate"],
+        [`Try: ${S.tryFont}`, { fontFamily: `"${S.tryFont}", sans-serif`, fontWeight: S.weight }, ""],
+      ];
+      const sel = (key, opts) => h("select", { onchange: (e) => { S[key] = isNaN(+e.target.value) || key === "ground" || key === "tryFont" ? e.target.value : +e.target.value; save(); render(); } },
+        opts.map(([v, l]) => h("option", { value: v, selected: String(S[key]) === String(v) ? "" : null }, l)));
+      return h("section", { class: "on" },
+        h("div", { class: "row", style: { marginBottom: "8px", alignItems: "center" } },
+          sel("sample", SAMPLES.map((s, i) => [i, s])), sel("ground", Object.keys(GROUNDS).map((g) => [g, "on " + g])),
+          sel("weight", [[400, "regular"], [500, "medium"], [600, "semibold"], [700, "bold"]]),
+          sel("tryFont", TRY_FONTS.map((f) => [f, f]))),
+        h("table", { class: "type" },
+          h("colgroup", {}, h("col", { class: "hd" }), cols.map(() => h("col"))),
+          h("tr", {},h("th", {}, `px · mm · ′ at ${S.distanceCm} cm`), cols.map(([n]) => h("th", {}, n))),
+          SIZES.map((s) => h("tr", { class: NOW[s] ? "now" : null },
+            h("td", { class: "hd" }, `${s} · ${fmt(mm(s), 1)} · ${fmt(arcmin(mm(s)), 0)}′${NOW[s] ? " · " + NOW[s] : ""}`),
+            cols.map(([, style, kind]) => h("td", { class: "cell " + kind, style: { ...style, fontSize: s + "px", background: ground } },
+              kind === "plate" ? h("span", {}, sample) : sample))))),
+        h("p", { class: "note" }, "Sizes are the CSS font size (the em box); the x-height is roughly half of it. Highlighted rows are what the exhibit uses today."),
+        h("div", { class: "row", style: { marginTop: "8px" } },
+          fontReport("Theme font stack", css("--ex-font") || "system-ui, sans-serif"),
+          fontReport("Plate font stack", 'system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif')));
+    }
+
+    // ---- Faces: medallion sizes ----
+    const FACES = ["nelsons", "muti", "barenboim", "karajan", "kleiber", "pretre", "krauss", "boskovsky", "maazel", "thielemann",
+      "jansons", "mehta", "abbado", "ozawa", "harnoncourt", "welser-moest", "dudamel", "nezet-seguin", "sokhiev"];
+    // 51 ≈ the strap's portrait disc with 54 px strips (strip height − 3);
+    // 72 = the timeline's faces.
+    const DIAMETERS = [32, 44, 51, 64, 72, 88, 104, 128, 160];
+    const FACE_NOW = { 51: "strap now", 72: "timeline" };
+    function tabFaces() {
+      const url = `portraits/${S.face}.webp`;
+      const nat = h("span", {}, "…");
+      const probe = new Image(); probe.onload = () => (nat.textContent = `${probe.naturalWidth} × ${probe.naturalHeight}`); probe.src = url;
+      const grounds = { strap: "var(--ex-strap-bg, #74502a)", velvet: "var(--ex-bg)", card: "var(--ex-card)" };
+      return h("section", { class: "on" },
+        h("div", { class: "row", style: { marginBottom: "8px", alignItems: "center" } },
+          h("select", { onchange: (e) => { S.face = e.target.value; save(); render(); } }, FACES.map((f) => h("option", { value: f, selected: S.face === f ? "" : null }, f))),
+          h("select", { onchange: (e) => { S.faceGround = e.target.value; save(); render(); } }, Object.keys(grounds).map((g) => h("option", { value: g, selected: S.faceGround === g ? "" : null }, "on " + g))),
+          h("button", { class: S.ring ? "on" : null, onclick: () => { S.ring = !S.ring; save(); render(); } }, "Brass bezel"),
+          h("span", { class: "note" }, "asset: ", nat, " px")),
+        h("div", { class: "faces", style: { background: grounds[S.faceGround] } },
+          DIAMETERS.map((d) => h("figure", {},
+            h("div", { class: "disc" + (S.ring ? " ring" : ""), style: { width: d + "px", height: d + "px", backgroundImage: `url(${url})` } }),
+            h("div", {}, `${d} px`), h("div", {}, `${fmt(mm(d), 0)} mm`), FACE_NOW[d] ? h("div", {}, FACE_NOW[d]) : null))),
+        h("p", { class: "note" }, `Diameter of the box. A face needs pixels, not millimetres: at this scale a 51 px disc is ${fmt(mm(51), 0)} mm across but still only 51 pixels.`));
+    }
+
+    // ---- Touch: where do fingers land? ----
+    const TARGETS = [24, 32, 44, 56, 72, 96];
+    const taps = [];
+    function tabTouch() {
+      const area = h("div", { id: "touchArea" });
+      const out = h("div", { class: "box", style: { marginTop: "10px" } });
+      let x = 30;
+      const tgts = TARGETS.map((d) => {
+        const t = h("div", { class: "tgt", style: { width: d + "px", height: d + "px", left: x + "px", top: (260 - d / 2) + "px" } }, d);
+        x += d + 70; return t;
+      });
+      area.append(...tgts);
+      const report = () => {
+        const by = {};
+        for (const t of taps) (by[t.d] ||= []).push(t);
+        const n = taps.length, mx = n ? taps.reduce((s, t) => s + t.dx, 0) / n : 0, my = n ? taps.reduce((s, t) => s + t.dy, 0) / n : 0;
+        out.replaceChildren(h("h2", {}, `${n} taps · mean offset ${fmt(mx, 1)}, ${fmt(my, 1)} px on screen (${fmt(mm(Math.hypot(mx, my)), 1)} mm)`),
+          h("table", { class: "kv" }, TARGETS.map((d) => {
+            const a = by[d] || [];
+            const hits = a.filter((t) => t.r <= d / 2).length;
+            const mr = a.length ? a.reduce((s, t) => s + t.r, 0) / a.length : NaN;
+            return h("tr", {}, h("td", {}, `${d} px (${fmt(mm(d), 0)} mm)`), h("td", {}, `${hits}/${a.length} inside · mean miss ${fmt(mr, 1)} px`));
+          })),
+          h("button", { onclick: () => { taps.length = 0; area.querySelectorAll(".hit").forEach((e) => e.remove()); report(); } }, "Clear"),
+          h("p", { class: "note" }, "Tap the centre of each target several times. A mean offset that stays in one direction is a touch calibration or parallax error; the miss radius says how large a target must be."));
+      };
+      area.addEventListener("pointerdown", (e) => {
+        // Nearest target by its on-screen centre (rotation-proof: both are client coordinates).
+        let best = null;
+        for (const t of tgts) {
+          const r = t.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const dist = Math.hypot(e.clientX - cx, e.clientY - cy);
+          if (!best || dist < best.r) best = { r: dist, dx: e.clientX - cx, dy: e.clientY - cy, d: +t.textContent };
+        }
+        if (best && best.r <= best.d) taps.push(best);
+        const a = area.getBoundingClientRect();
+        // Draw the dot in the area's own (unrotated) frame.
+        const local = toLocal(e.clientX - a.left, e.clientY - a.top, a);
+        area.append(h("div", { class: "hit", style: { left: local.x + "px", top: local.y + "px" } }));
+        report();
+      });
+      report();
+      return h("section", { class: "on" }, area, out);
+    }
+    // Client offset inside a rotated box → the box's local coordinates.
+    function toLocal(x, y, rect) {
+      const r = ((S.rot % 360) + 360) % 360;
+      if (r === 90) return { x: y, y: rect.width - x };
+      if (r === 180) return { x: rect.width - x, y: rect.height - y };
+      if (r === 270) return { x: rect.height - y, y: x };
+      return { x, y };
+    }
+
+    // ---- Colour: the room's blue, lighter by steps ----
+    // OKLab/OKLCH after Björn Ottosson, "A perceptual color space for image
+    // processing" (2020, bottosson.github.io/posts/oklab/): equal L steps look
+    // like equal lightness steps, which sRGB or HSL steps do not.
+    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const gam = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+    function hexToOklch(hex) {
+      const n = parseInt(hex.slice(1), 16), r = lin((n >> 16 & 255) / 255), g = lin((n >> 8 & 255) / 255), b = lin((n & 255) / 255);
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+      const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+      const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+      return { L, C: Math.hypot(A, B), H: Math.atan2(B, A) };
+    }
+    function oklchToHex({ L, C, H }) {
+      const A = C * Math.cos(H), B = C * Math.sin(H);
+      const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+      const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+      const s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+      const rgb = [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+      ];
+      return "#" + rgb.map((c) => Math.round(Math.min(1, Math.max(0, gam(c))) * 255).toString(16).padStart(2, "0")).join("");
+    }
+    function tabColour() {
+      const shipped = palette.tokens["--ex-bg"];
+      const cur = css("--ex-bg");
+      const base = hexToOklch(shipped);
+      const swatch = (hex, note) => h("div", {
+        class: "sw" + (hex.toLowerCase() === cur.toLowerCase() ? " cur" : ""),
+        style: { background: hex, color: "var(--ex-text)" },
+        onclick: () => { S.base = hex; save(); document.documentElement.style.setProperty("--ex-bg", hex); render(); },
+      }, h("div", { class: "t1", style: { fontFamily: "var(--ex-font)" } }, "Nelsons 2020"), h("div", { class: "t2" }, `${hex}${note ? " · " + note : ""}`));
+      const lighter = [0, 0.03, 0.06, 0.09, 0.12, 0.15, 0.18].map((d) => swatch(oklchToHex({ ...base, L: base.L + d }), d ? `L +${d.toFixed(2)}` : "shipped"));
+      const chroma = [0.7, 0.85, 1.15, 1.3].map((k) => swatch(oklchToHex({ ...base, L: base.L + 0.06, C: base.C * k }), `L +0.06, C ×${k}`));
+      const hue = [-15, -8, 8, 15].map((dh) => swatch(oklchToHex({ ...base, L: base.L + 0.06, H: base.H + dh * Math.PI / 180 }), `L +0.06, H ${dh > 0 ? "+" : ""}${dh}°`));
+      return h("section", { class: "on" },
+        h("p", { class: "note" }, `Tap a swatch to make it the page's ground, to judge it against the room and the other exhibit. The current ground: ${cur}.`),
+        h("h2", {}, "Lighter"), h("div", { class: "row" }, lighter),
+        h("h2", {}, "Lighter, more or less saturated"), h("div", { class: "row" }, chroma),
+        h("h2", {}, "Lighter, hue turned"), h("div", { class: "row" }, hue),
+        h("button", { style: { marginTop: "12px" }, onclick: () => { S.base = null; save(); document.documentElement.style.setProperty("--ex-bg", shipped); render(); } }, `Back to the shipped ${shipped}`));
+    }
+
+    // ---- render ----
+    const VIEWS = { screen: tabScreen, scale: tabScale, pixels: tabPixels, type: tabType, faces: tabFaces, touch: tabTouch, colour: tabColour };
+    function render() {
+      header();
+      document.getElementById("panels").replaceChildren((VIEWS[S.tab] || tabScreen)());
+    }
+    addEventListener("resize", () => { place(); render(); });
+    place();
+    render();
+  </script>
+</body>
+</html>

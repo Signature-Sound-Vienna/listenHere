@@ -38,6 +38,17 @@ const VELOCITY_WINDOW = 100;
  * halves turn by 90° steps, and exact arithmetic keeps a settled offset at 0.
  * @returns {{x: number, y: number}}
  */
+/**
+ * The screen's uniform scale (`?uiScale`, exhibit.css #screen[data-ui-scale]):
+ * pointer coordinates are screen pixels, layout is in CSS pixels before the
+ * scale, so a finger's travel divides by this to become layout travel.
+ */
+export function screenScale() {
+  const el = document.getElementById("screen");
+  if (!el || el.dataset.uiScale !== "on") return 1;
+  return parseFloat(el.style.getPropertyValue("--ui-scale")) || 1;
+}
+
 export function toLocal(dx, dy, rotation) {
   const rot = ((Math.round((Number(rotation) || 0) / 90) * 90) % 360 + 360) % 360;
   if (rot === 90) return { x: dy, y: -dx };
@@ -68,7 +79,8 @@ export function attachFingerDrag(el, { rotationOf, axis = "y", touchGuard = fals
   let press = null; // { id, x, y, dragging, d0, samples: [{t, d}] }
   let swallowClick = false;
 
-  const along = (e) => toLocal(e.clientX - press.x, e.clientY - press.y, rotationOf())[axis];
+  const along = (e) =>
+    toLocal(e.clientX - press.x, e.clientY - press.y, rotationOf())[axis] / screenScale();
 
   const onDown = (e) => {
     if (e.button !== 0 || press) return;

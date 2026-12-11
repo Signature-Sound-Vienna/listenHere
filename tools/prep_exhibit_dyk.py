@@ -72,6 +72,15 @@ timestamp in the output — a committed build product that changes on every run 
 noise in every diff. The source files are identified by their SHA-256 instead, so
 "is the JSON current?" is still an answerable question.
 
+## Translations (i18n step M4, 2026-12-01)
+
+English is the single source; every other language is a translation sheet,
+`content/i18n/<lang>/dyk-years.md` and `dyk-conductors.md`, merged here through
+`prep_exhibit_i18n.ContentMerge` (the one parser): a reviewed unit lands as
+`"de"`, a draft as `"de~draft"` (shown only with ?i18nDrafts=1). The sheets'
+SHA-256 and the counts go into the output's `i18n` block, which
+`prep_exhibit_i18n.py --report` and `--check` read back.
+
 Usage:
     tools/prep_exhibit_dyk.py                 # write the sidecar
     tools/prep_exhibit_dyk.py --report        # parse and report, write nothing
@@ -87,13 +96,15 @@ import os
 import re
 import sys
 
+from prep_exhibit_i18n import ContentMerge, SheetError
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = "lh-exhibit-dyk/1"
 SOURCE_DIR = os.path.join(REPO, "content", "dyk")
 YEARS_FILE = "concert-years.md"
 CONDUCTORS_FILE = "conductors.md"
 DEFAULT_DATA_DIR = os.path.join(REPO, "app", "static", "exhibit", "data")
-LANG = "en"  # English only; the German half falls back (strings.js resolveText)
+LANG = "en"  # the source language; translations come from the sheets (merge_translations)
 
 # The audience word, as she may write it, -> the payload's id. Matched
 # case-insensitively against the first words of a paragraph, longest first, so
@@ -497,6 +508,34 @@ def check_roster(conductors: dict, data_dir: str):
         log("\nroster: every conductor story has a card")
 
 
+def merge_translations(years: dict, conductors: dict):
+    """Add every language's translation from the dyk sheets. Returns the `i18n`
+    block for the output; exits on what would be wrong in a published language."""
+    try:
+        merge = ContentMerge(["dyk-years", "dyk-conductors"], scope=("dyk:",))
+    except SheetError as e:
+        sys.exit(f"error: {e}")
+    for kind, entries in (("years", years), ("conductors", conductors)):
+        for key, entry in entries.items():
+            base = f"dyk:{kind}/{key}"
+            for register in list(entry["text"]):
+                entry["text"][register] = merge.text(f"{base}/{register}", entry["text"][register])
+            if entry.get("subtitle"):
+                entry["subtitle"] = merge.text(f"{base}/subtitle", entry["subtitle"])
+            image = entry.get("image")
+            if image and image.get("caption"):
+                # A copy: the image dict may share its caption with IMAGES.
+                entry["image"] = dict(image, caption=merge.text(f"{base}/image/caption",
+                                                                image["caption"]))
+    block, lines, problems = merge.finish()
+    log("\ntranslations:")
+    for line in lines:
+        log(line)
+    if problems:
+        sys.exit("error: " + "\nerror: ".join(problems))
+    return block
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--source-dir", default=SOURCE_DIR, help="where the markdown lives")
@@ -520,6 +559,7 @@ def main():
     add_illustrations(conductors, warnings, write=not args.report)
     report(years, conductors, warnings)
     check_roster(conductors, args.data_dir)
+    i18n = merge_translations(years, conductors)
 
     if args.report:
         log("\n--report: nothing written")
@@ -534,6 +574,7 @@ def main():
         "years": years,
         "conductors": conductors,
         "warnings": warnings,
+        "i18n": i18n,
     }
     os.makedirs(args.data_dir, exist_ok=True)
     path = os.path.join(args.data_dir, "dyk.json")

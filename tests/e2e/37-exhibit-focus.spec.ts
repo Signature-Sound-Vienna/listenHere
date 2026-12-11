@@ -1217,7 +1217,7 @@ test.describe('37. Playhead-driven focus', () => {
   test('37.27 the mark button places the marker at the annotation start, and is a button not the glass', async ({
     page,
   }) => {
-    await boot(page, 'debug=1&marker=glass');
+    await boot(page, 'debug=1&marker=glass&annButtons=split');
     const pick = await page.evaluate(() => {
       const T = (window as any)._exhibitTest;
       const ref = T.transport.activeFile as string;
@@ -1303,7 +1303,7 @@ test.describe('37. Playhead-driven focus', () => {
   test('37.30 a mark-button marker follows chip taps to the next annotation start; a hand-placed one stays', async ({
     page,
   }) => {
-    await boot(page, 'debug=1&marker=glass');
+    await boot(page, 'debug=1&marker=glass&annButtons=split');
     // Two adults annotations targeting the reference, with different starts.
     const picks = await page.evaluate(() => {
       const T = (window as any)._exhibitTest;
@@ -1407,7 +1407,7 @@ test.describe('37. Playhead-driven focus', () => {
       }
       await route.fulfill({ json });
     });
-    await boot(page, 'debug=1&marker=glass');
+    await boot(page, 'debug=1&marker=glass&annButtons=split');
     expect(pick, 'an adults annotation targets the reference and another recording').toBeTruthy();
     await page.evaluate(() => {
       const T = (window as any)._exhibitTest;
@@ -1819,5 +1819,46 @@ test.describe('37. Museum feedback — answers behind a card', () => {
     const c = await card(page, 0);
     expect(c.covered).toBe(false);
     expect(c.note!.length).toBeGreaterThan(0);
+  });
+
+  // 37.35 THE MERGED BUTTON (?annButtons=merged, the default since 2026-12-10,
+  // user): with the glass on, one button — the glass glyph and "Jump to
+  // annotation" — that jumps AND sets this reader's glass at the annotation's
+  // start. The separate Mark button stays hidden; ?annButtons=split brings it back.
+  test('37.35 merged by default: one jump button with the glass glyph jumps and marks', async ({ page }) => {
+    await boot(page, 'debug=1&marker=glass');
+    const pick = await page.evaluate(() => {
+      const T = (window as any)._exhibitTest;
+      const ref = T.transport.activeFile as string;
+      const earliest = (ann: any, f: string) => {
+        const tg = (ann.targets || []).find((t: any) => t.file === f);
+        if (!tg) return null;
+        let s: number | null = null;
+        for (const r of ann.regions || []) {
+          const sp = tg.regionTimes?.[r.id];
+          if (sp && sp.end > sp.start && (s == null || sp.start < s)) s = sp.start;
+        }
+        return s;
+      };
+      const anns = T.exhibit.byAudience['adults'] || [];
+      const ann = anns.find((a: any) => earliest(a, ref) != null);
+      return ann ? { id: ann.id, file: ref } : null;
+    });
+    expect(pick, 'an adults annotation targets the reference').toBeTruthy();
+    const marker = (i = 0) =>
+      page.evaluate((i) => (window as any)._exhibitTest.marker(i), i);
+
+    await page.click(`.vp[data-viewport="0"] .ann-chip[data-ann="${pick!.id}"]`);
+    const jump = page.locator('.vp[data-viewport="0"] .ann-jump');
+    await expect(jump).toBeVisible();
+    await expect(jump).toHaveText(/Jump to annotation/);
+    await expect(jump.locator('.ann-mark-icon')).toHaveCount(1);
+    await expect(page.locator('.vp[data-viewport="0"] .ann-mark')).toBeHidden();
+    expect((await marker()).ix, 'nothing placed yet').toBeNull();
+
+    await jump.click();
+    const placed = await marker();
+    expect(placed.ix, 'the jump set the glass').not.toBeNull();
+    expect(placed.homeFile).toBe(pick!.file);
   });
 });

@@ -1,5 +1,32 @@
 # Listen Here! CHANGELOG.md
 
+### 0.142.0 -- The staff preset for the museum session, and the newer conductors
+* The staff preset (the study panel's Defaults) adds the explorer zone, answers behind pull-tabs (`reveal=peel`), the ribbon first (`ribbon=first`), the tour's hand-drawn loop (`tourStyle=loop`), a glowing audible strip (`activeStrip=glow`), the strap under the zone (`strapUnder=zone`), a 330 px explorer zone (`zoneHeight=330`), the language picker with the German drafts (`langPicker=globe`, `i18nDrafts=1`), the story as a handwritten spiral notepad (`dykSkin=coil`, `dykFont=hand`), and a tap on a non-active waveform that switches without jumping (`tapMode=aligned`, was `direct`).
+* `?ribbonNames=playing` (opt-in): form labels only, plus the playing theme's outline and name pill while the music plays.
+* The timeline shows the conductors of 2024–2027 (Thielemann, Muti, Nézet-Séguin, Sokhiev): an override's `verified` may list the fields checked, and only those land; the programmes stay held back. The grid runs to the last verified concert date, and override conductors get their portrait by name.
+* A portrait on the timeline no longer starts the browser's image drag, which stopped mouse paging on the 2020s.
+* The timeline's new medallions: Nézet-Séguin (from a 2014 photograph) and Sokhiev (2025), illustrated like the others; Jansons re-illustrated with greying brown hair, as in his source photograph, instead of white.
+* The 2024–2026 programmes are shown: each was checked item by item against the Musikverein's archive, which agrees with the orchestra's own pages; the Musikverein page joins each year's sources. 2027 has no programme yet.
+* `?strapUnder=zone` (study panel; in the staff preset, off otherwise): the explorer zone widens over the strap's column like a sheet laid on top, and the leather runs underneath it.
+* The explorer zone's height is a ceiling (`?zoneHeight`, default 386): it gives up height, down to 250 px, so the top strip never slides under it and the glass's hook stays on screen; below 386 the Explore tabs compact to 36 px, and a short zone sets the conductor roster four columns wide.
+* The conductor roster no longer marks conductors with a story: every one of them has one now. The year grid keeps its book.
+* `?uiScale` (study panel Layout tab, default 1): the whole screen laid out larger and scaled down as one, for a display too small for the table (an iPad showing both halves needs about 0.65); finger drags and the glass divide the scale back out.
+* The study panel's "iPad defaults" button: the staff preset upright (`stageRotation=0`), scaled to 0.7, with the 330 px zone.
+* A year with nothing to play no longer pins its collection line over the scrolling card (2021); the foot stays pinned when it holds the Listen button.
+* With the glass on, the annotation header shows one button, the glass glyph and "Jump to annotation", that jumps and sets the glass; `?annButtons=split` (study panel, Misc tab) brings back Jump and Mark side by side.
+* Strap portraits sit on their own layer and are decoded on load, so a medallion no longer blanks briefly when first tapped.
+* `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
+
+### 0.140.0 -- The exhibit's German content
+* The content sheets in `content/i18n/de/` reach the payloads: "Did you know?" through `prep_exhibit_dyk.py`; annotations, section names, and piece titles through `prep_exhibit_data.py`; and the Scholz note through `prep_exhibit_metadata.py`. All three use one parser, `ContentMerge` in `prep_exhibit_i18n.py`.
+* A reviewed unit lands as `"de"`, a draft as `"de~draft"`, which only `?i18nDrafts=1` shows. German is all draft except the Kaiser-Walzer and Pizzicato-Polka titles, so by default the exhibit is unchanged.
+* The merge runs after the editorial `texts` overrides: the sheets translate the English the exhibit shows (all 333 units match it).
+* The two German piece titles move from `PIECES` into `sections.md`; a `PIECES` title carrying another language is warned about.
+* Each output carries an `i18n` block (sheet hashes, stale, missing, and orphaned units). `prep_exhibit_i18n.py --report` fills stale and orphaned for the content domains, and `--check` fails on an output older than its sheet.
+* Fix: `prep_exhibit_metadata.py` attached portraits before the overrides, so a fresh build dropped the Ozawa and Krauss medallions.
+* Fix: under the open explorer zone with the strap, the resting glass hung 48 px off the museum screen. The strips now hang from the toolbar, the now-playing line moves below them, and the strap's arrows (42 → 36 px), the hook (44 → 38 px), and the gap above it shrink.
+* Testing: new spec 65 (65.1–65.4); 64.4 now expects the German band title; 61.2 checks the new order and that the glass stays on the screen (specs 38, 61, and 62: 37 passed in each browser). Regenerated payloads with the German removed equal today's, and every sheet unit lands exactly once. Specs 34, 45, 46, 63, 64, and 65: Chromium 69 passed; Firefox 67 passed, 2 failed (the known 45.7 and 45.11).
+
 ### 0.138.0 -- The exhibit's language picker
 * `?langPicker=globe` puts a 44 px globe at the far end of each half's toolbar; it opens a list of languages by their own names, each tagged with its own `lang`, and never flags. Off (`?langPicker=off`) is the default, with the language fixed by staff as before; the study panel's Layout tab has a Language picker row.
 * The list offers the registry's published languages, plus its drafts under `?i18nDrafts=1`, and the globe stays hidden with fewer than two. German is a draft today, so the picker appears only with drafts shown.

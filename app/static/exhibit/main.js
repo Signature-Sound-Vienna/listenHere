@@ -182,6 +182,12 @@ function buildScreen(root) {
       : config.middleBandHeight;
   root.style.setProperty("--middle-band-height", bandHeight + "px");
   root.dataset.split = config.splitOrientation;
+  // The uniform screen scale (config.js uiScale; exhibit.css #screen[data-ui-scale]).
+  const uiScale = Number(config.uiScale) || 1;
+  if (uiScale !== 1 && uiScale > 0.3 && uiScale <= 2) {
+    root.dataset.uiScale = "on";
+    root.style.setProperty("--ui-scale", String(uiScale));
+  }
   // The desktop-debug stage rotation (config.js). Only the two values the CSS
   // knows how to place are honoured — a typo'd angle silently painting the
   // screen off-viewport would be a miserable thing to debug on a rotated laptop.
@@ -1925,6 +1931,12 @@ async function boot() {
       vp.el.dataset.ribbonHeight = config.ribbonHeight;
       vp.el.dataset.ribbonNames = config.ribbonNames;
     }
+    // The strip caption's look (?stripLabel, ?stripLabelSize; roadmap 33).
+    vp.el.dataset.stripLabel = config.stripLabel;
+    vp.el.dataset.strapUnder = config.strapUnder;
+    vp.el.style.setProperty("--zone-height", `${config.zoneHeight}px`);
+    if (config.zoneHeight < 386) vp.el.dataset.zoneCompact = "on";
+    vp.el.style.setProperty("--strip-label-size", `${config.stripLabelSize}px`);
     vp.strips = mounted.strips;
     stripsReady.push(mounted.ready);
 
@@ -2074,6 +2086,9 @@ async function boot() {
       // does for a drag or a tap-placement: a placed glass plays there, by
       // ruling, and a marker that arrived silently would be the odd one out.
       showMark: config.marker === "glass",
+      // ?annButtons: one button that jumps and marks (merged, the default since
+      // 2026-12-10, user), or the two side by side as before (split).
+      mergeMark: config.annButtons !== "split",
       // ?reveal=peel: flagged annotations' per-recording answers lie under a
       // peel-off card (annotation-list.js, peel.js).
       reveal: config.reveal === "peel",

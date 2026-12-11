@@ -18,7 +18,8 @@ import { test, expect, type Page } from '@playwright/test';
 //      and a pick; an automatic entry never replaces the card; the × closes
 //      the card first and only then unfocuses; the attract sweep resets all.
 //   4. THE MUSEUM GEOMETRY: 1920×1080 with the stage turned 90°, where the
-//      strips' caption must clear the toolbar, and where the card scrolls by
+//      strips hang from the toolbar under the strap, their caption sits below
+//      them, the resting glass stays on the screen, and where the card scrolls by
 //      a finger dragged along its own axis (drag-scroll.js; native touch
 //      scroll does not pass through the rotation — spike A).
 //
@@ -167,8 +168,11 @@ test.describe('61. The explorer zone', () => {
     expect(await page.evaluate(() => (window as any)._exhibitTest.config.stripHeight)).toBe(38);
   });
 
-  // 61.2 The museum geometry: zone, toolbar, caption, and strips in order.
-  test('61.2 at the museum stage the zone is 386 px and the caption clears the toolbar, with the slot shut and open', async ({
+  // 61.2 The museum geometry: zone, toolbar, strips, caption, and chips in
+  // order. Under the strap (MUSEUM has it) the strips hang from the toolbar and
+  // the caption goes below them, so the strap's down arrow and the resting
+  // glass fit on the screen (user, 2026-12-01: the glass fell 48 px off it).
+  test('61.2 at the museum stage the zone is 386 px, the caption sits between strips and chips, and the glass fits, with the slot shut and open', async ({
     page,
   }) => {
     await boot(page, ZONE);
@@ -178,17 +182,25 @@ test.describe('61. The explorer zone', () => {
       toolbar: '.vp-toolbar',
       caption: '.vp-now-section',
       strips: '.strips',
+      chips: '.ann-panel',
+      glass: '.marker-glass',
     };
     const check = async (i: number, label: string) => {
       const b = await localBoxes(page, i, sels);
+      const half = await page.evaluate((s) => (document.querySelector(s) as HTMLElement).offsetHeight, vpSel(i));
       expect(b.zone, `${label}: zone`).not.toBeNull();
       // The zone's row is 386 px: the panel plus its 10 px gap above the toolbar.
       expect(b.toolbar!.top - b.zone!.top, `${label}: zone row`).toBe(386);
       expect(b.toolbar!.top, `${label}: toolbar below the zone`).toBeGreaterThanOrEqual(b.zone!.bottom);
-      if (b.caption) {
-        expect(b.caption.top, `${label}: caption clears the toolbar`).toBeGreaterThanOrEqual(b.toolbar!.bottom);
-        expect(b.caption.bottom, `${label}: caption above the strips`).toBeLessThanOrEqual(b.strips!.top);
-      }
+      expect(b.strips!.top, `${label}: strips clear the toolbar`).toBeGreaterThanOrEqual(b.toolbar!.bottom);
+      expect(b.caption, `${label}: caption`).not.toBeNull();
+      expect(b.caption!.top, `${label}: caption below the strips`).toBeGreaterThanOrEqual(b.strips!.bottom);
+      expect(b.caption!.top + 22, `${label}: caption above the chips`).toBeLessThanOrEqual(b.chips!.top);
+      // The resting glass's PAINT ends inside the half. Its box runs 3/90 of
+      // its height past the handle's foot (marker.js GLASS_SVG: the viewBox is
+      // 90 tall, the handle ends at 87).
+      expect(b.glass, `${label}: glass`).not.toBeNull();
+      expect(b.glass!.bottom - (b.glass!.height * 3) / 90, `${label}: glass on the screen`).toBeLessThanOrEqual(half);
       return b;
     };
     for (const i of [0, 1]) {

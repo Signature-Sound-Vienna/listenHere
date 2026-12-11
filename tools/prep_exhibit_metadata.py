@@ -68,6 +68,8 @@ import urllib.request
 from collections import Counter
 from urllib.parse import unquote
 
+from prep_exhibit_i18n import ContentMerge, SheetError
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = "lh-exhibit-metadata/1"
 DEFAULT_DUMP = "/var/git/signature-sound-vienna/data/data/graph_dump/20250826.ttl"
@@ -396,8 +398,9 @@ def attach_portraits(recordings, portrait_dir, warnings):
     is one usable picture of a person on Commons, taken whenever it was taken), so
     the join is now just their name and the override entries are gone.
 
-    Runs BEFORE apply_overrides, so an authored `portrait` still wins — that is
-    the escape hatch if one recording ever wants its own face again.
+    Runs AFTER apply_overrides, so an overridden conductor gets their face; an
+    authored `portrait` still wins (it is left alone) — that is the escape hatch
+    if one recording ever wants its own face again.
     """
     path = os.path.join(portrait_dir, "credits.json")
     if not os.path.exists(path):
@@ -408,6 +411,9 @@ def attach_portraits(recordings, portrait_dir, warnings):
         credits = json.load(fh).get("conductors", {})
     hit = 0
     for wav, entry in recordings.items():
+        if str(entry.get("provenance", {}).get("portrait", "")).startswith("override"):
+            hit += 1
+            continue
         c = credits.get(entry.get("conductor") or "")
         if c:
             entry["portrait"] = c["path"]
@@ -459,6 +465,31 @@ def apply_overrides(recordings, overrides, warnings):
                       f"upstream error and should be deleted once it is corrected: "
                       f"{', '.join(stopgaps)}"})
     return applied
+
+
+TRANSLATED_FIELDS = ("displayNote", "displayShort")
+
+
+def merge_translations(recordings):
+    """The display fields' translations, from content/i18n/<lang>/misc.md (i18n step
+    M5, 2026-12-01), merged AFTER the overrides that author their English. A
+    reviewed unit lands as "de", a draft as "de~draft" (?i18nDrafts=1 only); see
+    prep_exhibit_i18n.ContentMerge. Returns the output's `i18n` block."""
+    try:
+        merge = ContentMerge(["misc"], scope=("meta:",))
+    except SheetError as e:
+        sys.exit(f"error: {e}")
+    for wav, entry in recordings.items():
+        for field in TRANSLATED_FIELDS:
+            if isinstance(entry.get(field), dict):
+                entry[field] = merge.text(f"meta:{wav}/{field}", entry[field])
+    block, lines, problems = merge.finish()
+    log("translations:")
+    for line in lines:
+        log(line)
+    if problems:
+        sys.exit("error: " + "\nerror: ".join(problems))
+    return block
 
 
 def seed_overrides(path, recordings):
@@ -531,9 +562,6 @@ def main():
         cached = len([f for f in os.listdir(MB_CACHE)]) if os.path.isdir(MB_CACHE) else 0
         log(f"  {cached} document(s) in {MB_CACHE}")
 
-    log("attaching conductor portraits:")
-    attach_portraits(recordings, os.path.join(os.path.dirname(args.data_dir), "portraits"), warnings)
-
     os.makedirs(args.data_dir, exist_ok=True)
     ov_path = os.path.join(args.data_dir, OVERRIDES_FILE)
     if not args.dry_run:
@@ -543,6 +571,12 @@ def main():
         with open(ov_path, encoding="utf-8") as fh:
             overrides = json.load(fh)
     apply_overrides(recordings, overrides, warnings)
+
+    # AFTER the overrides (fixed 2026-12-01): the join is on the conductor's name,
+    # and two conductors arrive only through the override file (Ozawa on VPO-2002,
+    # Krauss on VPO-1951-1954). Run before, a fresh build dropped both portraits.
+    log("attaching conductor portraits:")
+    attach_portraits(recordings, os.path.join(os.path.dirname(args.data_dir), "portraits"), warnings)
 
     # Derivation warnings are raised BEFORE overrides are applied, so drop the ones
     # the override file has since answered. A warning list that keeps reporting
@@ -566,6 +600,7 @@ def main():
     if resolved:
         log(f"  {len(resolved)} warning(s) answered by the override file")
 
+    i18n = merge_translations(recordings)
     report(recordings)
 
     if warnings:
@@ -579,7 +614,7 @@ def main():
     payload = {"schema": SCHEMA,
                "source": {"graph": args.dump, "branch": "TISMIR",
                           "musicbrainz": bool(args.musicbrainz)},
-               "recordings": recordings, "warnings": warnings}
+               "recordings": recordings, "warnings": warnings, "i18n": i18n}
     out = os.path.join(args.data_dir, "metadata.json")
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=2)

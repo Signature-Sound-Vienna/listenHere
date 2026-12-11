@@ -78,7 +78,11 @@ Fledermaus track is a September 1950 studio session, not a New Year's Concert
 The archives were scraped in March 2022, so the series ends at 2023 (conductor
 only). 2024 onwards is a GAP and the sidecar says so; the exhibit shows those years
 as empty. An override entry may supply them, but it is included only when it carries
-`"verified": true` — a plausible recollection is not a fact a museum may publish.
+`"verified": true` — a plausible recollection is not a fact a museum may publish. A
+LIST in `verified` names the fields checked so far, and only those land: a conductor
+confirmed on the orchestra's site shows while that year's programme waits to be
+compared with the printed one. The grid runs to this year, or to the last concert a
+verified override dates (the next conductor is announced each 1 January).
 
 Usage:
     tools/prep_exhibit_concerts.py                 # derive, write the sidecar
@@ -760,20 +764,47 @@ def build(philharmoniker: dict, musikverein: dict, library: dict, playable: dict
     return concerts
 
 
-def apply_overrides(concerts: list, overrides: dict, include_unverified: bool, warnings: list):
-    """Patch concerts from the authored file. Only `verified: true` entries land by
-    default; the rest are named so nobody forgets they are waiting."""
+def _verified_part(patch: dict):
+    """The part of an override entry a person has checked, and the fields held back.
+
+    `verified: true` checks the whole entry. A LIST names the fields checked so far
+    (`["date", "conductor", "sources"]`: a concert whose conductor is confirmed but
+    whose programme nobody has yet compared with the printed one), and only those
+    land. Anything else (false, missing) checks nothing."""
+    v = patch.get("verified")
+    if v is True:
+        return patch, []
+    checked = set(v) if isinstance(v, list) else set()
+    fields = [k for k in patch if not k.startswith("_") and k not in ("verified", "source")]
+    if not checked:
+        return None, fields
+    part = {k: val for k, val in patch.items() if k not in fields or k in checked}
+    return part, [k for k in fields if k not in checked]
+
+
+def apply_overrides(concerts: list, overrides: dict, include_unverified: bool, warnings: list,
+                    portraits_by_name: dict | None = None):
+    """Patch concerts from the authored file. Only verified entries (or the verified
+    FIELDS of an entry, see `_verified_part`) land by default; the rest are named so
+    nobody forgets they are waiting."""
     by_year = {c["year"]: c for c in concerts}
     for ys, patch in (overrides.get("years") or {}).items():
         if ys.startswith("_"):
             continue
         year = int(ys)
         disp = patch.get("_disposition", "editorial")
-        if not patch.get("verified") and not include_unverified:
-            warnings.append({"kind": "override-unverified", "year": year,
-                             "detail": f"override ({disp}) not applied — set \"verified\": true after checking "
-                                       f"{patch.get('source', 'its source')}"})
-            continue
+        if not include_unverified:
+            part, held = _verified_part(patch)
+            if part is None:
+                warnings.append({"kind": "override-unverified", "year": year,
+                                 "detail": f"override ({disp}) not applied — set \"verified\": true after checking "
+                                           f"{patch.get('source', 'its source')}"})
+                continue
+            if held:
+                warnings.append({"kind": "override-unverified", "year": year,
+                                 "detail": f"override ({disp}): {', '.join(held)} not applied — add to \"verified\" "
+                                           f"after checking {patch.get('source', 'its source')}"})
+            patch = part
         c = by_year.get(year)
         if not c:
             warnings.append({"kind": "override-outside-series", "year": year,
@@ -795,6 +826,10 @@ def apply_overrides(concerts: list, overrides: dict, include_unverified: bool, w
                     c.pop("onProgramme", None)
             c[k] = v
             c["provenance"][k] = f"override:{disp}"
+        # The portrait follows the conductor (see build), and an authored conductor
+        # is one build never saw: Thielemann in 2024 has the face of his 2019.
+        if "conductor" in patch and patch["conductor"] in (portraits_by_name or {}):
+            c["portrait"] = portraits_by_name[patch["conductor"]]["path"]
         if c.get("note") in ("after-archives", "missing") and c.get("conductor"):
             c["note"] = None
         c["provenance"]["source"] = patch.get("source")
@@ -888,7 +923,9 @@ def seed_overrides(path: str):
             "(2024 onwards). Every entry needs `_disposition` ('editorial' — a ruling; or",
             "'until-upstream-fixed' — an archive error), a `source` naming where the fact",
             "was checked, and `\"verified\": true` once a person has checked it. UNVERIFIED",
-            "ENTRIES ARE NOT APPLIED: the tool names them on every run instead.",
+            "ENTRIES ARE NOT APPLIED: the tool names them on every run instead. A list in",
+            "`verified` (`[\"date\", \"conductor\", \"sources\"]`) names the fields checked so far;",
+            "only those land, and the rest are named as waiting.",
             "",
             "Fields patch the year's entry as generated: `conductor`, `date`, `title`,",
             "`programme` (the whole list), `note`. A contradiction is ruled PER ITEM instead:",
@@ -1075,6 +1112,20 @@ def self_test():
     assert p0["n"] == 1 and p0["composers"][0]["id"] == "johann-strauss-ii" and p0["source"] == "override", p0
     assert p1["n"] == 2 and p1["opus"] == 228 and p1["encore"] is True and "encore" not in p0, p1
     assert c["onProgramme"] == ["fledermaus"] and c["note"] is None and c["conductor"] == "X", c
+    # A PARTLY verified entry: the checked fields land (and the conductor's portrait
+    # with them), the programme is held back and named; --include-unverified takes all.
+    entry = {"source": "t", "verified": ["date", "conductor"], "date": "2025-01-01", "conductor": "Y",
+             "programme": [{"credit": "Johann Strauß Sohn", "title": "Radetzky"}]}
+    c = {"year": 2025, "programme": [], "note": "after-archives", "conductor": None, "date": None}
+    w = []
+    apply_overrides([c], {"years": {"2025": entry}}, False, w, {"Y": {"path": "portraits/y.webp"}})
+    assert c["conductor"] == "Y" and c["date"] == "2025-01-01" and c["programme"] == [], c
+    assert c["note"] is None and c["portrait"] == "portraits/y.webp", c
+    assert w[-1]["kind"] == "override-unverified" and "programme" in w[-1]["detail"], w
+    c = {"year": 2025, "programme": [], "note": "after-archives", "conductor": None, "date": None}
+    apply_overrides([c], {"years": {"2025": entry}}, True, [])
+    assert len(c["programme"]) == 1, c
+    assert _verified_part({"verified": False, "conductor": "Z"}) == (None, ["conductor"])
     print("self-test ok")
 
 
@@ -1085,8 +1136,9 @@ def main():
     ap.add_argument("--dump", action="append", dest="dumps",
                     help="a library graph dump (.nt); repeatable; default: both known dumps")
     ap.add_argument("--data-dir", default=os.path.join(REPO, "app/static/exhibit/data"))
-    ap.add_argument("--through", type=int, default=_dt.date.today().year,
-                    help="last year of the grid (default: this year); later years show as gaps")
+    ap.add_argument("--through", type=int, default=None,
+                    help="last year of the grid (default: this year, or the last concert a verified "
+                         "override dates, if later: next year's is announced each 1 January)")
     ap.add_argument("--report", help="also write a markdown reconciliation report here")
     ap.add_argument("--include-unverified", action="store_true",
                     help="apply override entries that lack \"verified\": true (never for the kiosk)")
@@ -1115,8 +1167,6 @@ def main():
         os.path.join(os.path.dirname(args.data_dir), "portraits"), warnings)
     log(f"  {len(portraits_by_name)} conductor portrait(s) with credits")
 
-    concerts = build(P, M, library, playable, portraits, portraits_by_name, args.through, warnings)
-
     ov_path = os.path.join(args.data_dir, OVERRIDES_FILE)
     if not args.dry_run:
         os.makedirs(args.data_dir, exist_ok=True)
@@ -1125,7 +1175,15 @@ def main():
     if os.path.exists(ov_path):
         with open(ov_path, encoding="utf-8") as fh:
             overrides = json.load(fh)
-    apply_overrides(concerts, overrides, args.include_unverified, warnings)
+    if args.through is None:
+        dated = [int(y) for y, patch in (overrides.get("years") or {}).items()
+                 if not y.startswith("_")
+                 and (args.include_unverified or "date" in (_verified_part(patch)[0] or {}))
+                 and patch.get("date")]
+        args.through = max([_dt.date.today().year, *dated])
+
+    concerts = build(P, M, library, playable, portraits, portraits_by_name, args.through, warnings)
+    apply_overrides(concerts, overrides, args.include_unverified, warnings, portraits_by_name)
 
     table(concerts)
     if warnings:

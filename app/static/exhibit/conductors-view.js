@@ -200,6 +200,9 @@ function buildRoster(concerts, language, portraitUrl, dyk, columns = 2) {
   const n = concerts.conductors.length;
   root.style.setProperty("--cv-cols", String(columns));
   root.style.setProperty("--cv-rows", String(Math.max(1, Math.ceil(n / columns))));
+  // One column more, for a squished explorer zone (exhibit.css, @container zonebody).
+  root.style.setProperty("--cv-cols-more", String(columns + 1));
+  root.style.setProperty("--cv-rows-more", String(Math.max(1, Math.ceil(n / (columns + 1)))));
 
   const entries = new Map();
   let pick = () => {};

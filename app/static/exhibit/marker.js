@@ -55,7 +55,10 @@
 // coordinates, which do NOT come pre-mapped the way offsetX does (the 34.8
 // lesson). The exhibit's transforms are known — the viewport's 0/180 plus the
 // stage's 0/90/270 — so the inverse is the four right-angle cases below.
-// Exotic angles fall back to 0° with a warning rather than guessing.
+// Exotic angles fall back to 0° with a warning rather than guessing. ?uiScale
+// adds a uniform scale on top, divided back out in toLocal.
+
+import { screenScale } from "./finger-drag.js";
 
 /** How far a pointer may wander and still count as a tap, in px. */
 const TAP_SLOP_PX = 6;
@@ -284,15 +287,19 @@ export function createMarkerLayer({
       console.warn(`exhibit marker: rotation ${raw}° is not a right angle — mapping as 0°`);
     }
     const rot = ((Math.round(raw / 90) * 90) % 360 + 360) % 360;
+    // Screen pixels to layout pixels under ?uiScale (rowAt and spotAt read
+    // offsetTop/clientWidth, which the final scale does not touch).
+    const k = 1 / screenScale();
+    const at = (x, y) => ({ x: x * k, y: y * k });
     switch (rot) {
       case 180:
-        return { x: r.right - cx, y: r.bottom - cy };
+        return at(r.right - cx, r.bottom - cy);
       case 90:
-        return { x: cy - r.top, y: r.right - cx };
+        return at(cy - r.top, r.right - cx);
       case 270:
-        return { x: r.bottom - cy, y: cx - r.left };
+        return at(r.bottom - cy, cx - r.left);
       default:
-        return { x: cx - r.left, y: cy - r.top };
+        return at(cx - r.left, cy - r.top);
     }
   };
 

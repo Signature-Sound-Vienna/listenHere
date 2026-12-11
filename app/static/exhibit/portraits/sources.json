@@ -203,6 +203,22 @@
       "crop": [0.5, 0.35, 0.62],
       "year": null,
       "_why": "IDENTITY UNRESOLVED, so nothing is searched for. The only conductor called Kurt Schmid on Wikidata (Q692485) died in 2000, and the recording carrying this name is dated 2003, so they are probably not the same person."
+    },
+    "nezet-seguin": {
+      "name": "Yannick Nézet-Séguin",
+      "wikidata": "Q951548",
+      "file": "Rótterdam- Yannick Nézet-Séguin40 (14874253518).jpg",
+      "crop": [0.39, 0.26, 0.5],
+      "year": 2014,
+      "_why": "Added 2026-12-10 for the 2026 concert. Conducting in Rotterdam, three-quarter view, 6144 px; the festival's own Flickr upload (Quincena Musical). The 2010 public-domain photos show curly hair he no longer wears; the 2018 rehearsal photo is the variant nezet-seguin.eastop."
+    },
+    "sokhiev": {
+      "name": "Tugan Sokhiev",
+      "wikidata": "Q737849",
+      "file": "Tugan Sokhiev at the Philharmonie de Paris 2.jpg",
+      "crop": [0.52, 0.34, 0.6],
+      "year": 2025,
+      "_why": "Added 2026-12-10 for the 2027 concert. Commons has two usable photos, both from the same 2025 Paris concert; this one has the larger head (about 280 px). The other is the variant sokhiev.paris1; the 2012 photo is 403 px."
     }
   }
 }

@@ -67,6 +67,9 @@ import { createPeel } from "./peel.js";
  *   which region, the turn machine) is the caller's business — this component
  *   only reports the tap with the shown annotation's id.
  * @param {(annId: string) => void} [opts.onJumpTap]
+ * @param {boolean} [opts.mergeMark]  ?annButtons=merged (user, 2026-12-10): with
+ *   the mark offered, ONE button — the mark's glyph and the jump's words — that
+ *   jumps and then marks; the separate mark button stays hidden.
  * @param {boolean} [opts.showMark]  render the MARK button beside the jump
  *   (?marker=glass only): the caller places its marker on the annotation's
  *   first region. Same division of labour as the jump — this component only
@@ -89,6 +92,7 @@ export function createAnnotationList({
   onJumpTap,
   showMark = false,
   onMarkTap,
+  mergeMark = false,
   reveal = false,
 }) {
   const el = document.createElement("div");
@@ -123,8 +127,12 @@ export function createAnnotationList({
   jump.hidden = true;
   // lastShownId always names the text on show — the same field the scroll
   // reset reads.
+  const merged = mergeMark && showMark;
   jump.addEventListener("click", () => {
-    if (lastShownId) onJumpTap?.(lastShownId);
+    if (!lastShownId) return;
+    onJumpTap?.(lastShownId);
+    // Merged: the same tap then sets this reader's glass on the spot it jumped to.
+    if (merged) onMarkTap?.(lastShownId);
   });
   // The MARK button. It reads as a CONTROL, not as the marker: the same pill
   // chrome as the jump beside it, a word, and a plain line-art glyph — none of
@@ -145,10 +153,18 @@ export function createAnnotationList({
     "<path d='M10 10 L14 14' stroke='currentColor' stroke-width='1.6' " +
     "stroke-linecap='round'/>";
   const markLabel = document.createElement("span");
-  mark.append(markIcon, markLabel);
+  // Merged, the glyph moves onto the jump and the jump's words sit beside it.
+  const jumpLabel = document.createElement("span");
+  if (merged) {
+    jump.classList.add("ann-jump-merged");
+    jump.append(markIcon, jumpLabel);
+  } else {
+    jump.append(jumpLabel);
+  }
+  mark.append(...(merged ? [] : [markIcon]), markLabel);
   // The two buttons' words, painted again by setLanguage.
   const paintButtons = () => {
-    jump.textContent = t("panel.jumpToAnnotation", language);
+    jumpLabel.textContent = t("panel.jumpToAnnotation", language);
     markLabel.textContent = t("panel.markAnnotation", language);
     mark.title = t("panel.markAnnotationLong", language);
     mark.setAttribute("aria-label", t("panel.markAnnotationLong", language));
@@ -340,7 +356,7 @@ export function createAnnotationList({
       title.hidden = true;
     }
     jump.hidden = !(showJump && shown);
-    mark.hidden = !(showMark && shown);
+    mark.hidden = !(showMark && shown) || merged;
     head.hidden = title.hidden && jump.hidden && mark.hidden;
     // A NEW annotation's text starts at its beginning, not wherever the last
     // reader left the previous one — but only on an actual change of what is

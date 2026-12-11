@@ -130,6 +130,41 @@ const TABS = [
           "Height of each waveform strip. The commentary panel is the RESIDUAL — it gets whatever the strips leave — so a taller strip is paid for out of the text. 38 is shipped; watch the fit line in the footer.",
       },
       {
+        key: "stripLabel",
+        label: "Strip caption",
+        options: ["halo", "plate"],
+        hint:
+          "The conductor · orchestra · year caption on each strip (roadmap 33). halo: as shipped, the theme's type with a glow. plate: a semibold sans on a plate of the strip's own ground, so the ribbon's blocks and the waveform never run through it.",
+      },
+      {
+        key: "stripLabelSize",
+        label: "Strip caption size (px, plate)",
+        options: [11, 12, 13, 14, 15, 16],
+        hint:
+          "Type size of the plated caption, in CSS px (the halo caption keeps the theme's 0.68 rem, about 11 px). 13 is the plate's default; at 36 px zone strips, 15 and 16 start to crowd the ribbon's form labels.",
+      },
+      {
+        key: "strapUnder",
+        label: "Strap under the zone",
+        options: ["off", "zone"],
+        hint:
+          "Zone layout with the switch strap only. off: the strap runs the full height beside the explorer zone, as shipped. zone: the zone widens over the strap's column like a sheet laid on top, and the leather runs underneath it, showing again below the zone's foot.",
+      },
+      {
+        key: "zoneHeight",
+        label: "Explorer zone height (px, at most)",
+        options: [300, 330, 360, 386, 420],
+        hint:
+          "The explorer zone's height as a ceiling: it gives up height (down to 250 px) so the strips and the glass's hook fit below it. Below 386 (shipped) the Explore tabs compact to 36 px, and a short zone sets the conductor roster one column wider.",
+      },
+      {
+        key: "uiScale",
+        label: "Screen scale",
+        options: [0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1],
+        hint:
+          "The whole screen scaled down as one, for a display too small for the table (an iPad showing both halves needs about 0.68). Type and touch targets shrink with it, so this is for demos, not the museum panels. 1 is the shipped size. ?uiScale=0.7.",
+      },
+      {
         key: "activeStrip",
         label: "Audible strip",
         options: ["surface", "edge", "glow", "bars"],
@@ -184,9 +219,9 @@ const TABS = [
       {
         key: "ribbonNames",
         label: "Ribbon theme names",
-        options: ["none", "short", "full"],
+        options: ["none", "playing", "short", "full"],
         hint:
-          "Theme names inside the strips; the caption above them always names the form and theme playing now. none: form labels only. short: each recurring theme's short name where it fits (Waltz 1, Cancan), so returns show. full: those, plus, while the music plays, the playing theme's full name in a pill on the audible strip.",
+          "Theme names inside the strips; the caption above them always names the form and theme playing now. none: form labels only. playing: form labels, and while the music plays the playing theme outlined with its full name in a pill on the audible strip. short: each recurring theme's short name where it fits (Waltz 1, Cancan), so returns show. full: those, plus, while the music plays, the playing theme's full name in a pill on the audible strip.",
       },
       {
         key: "ribbonGhost",
@@ -602,6 +637,13 @@ const TABS = [
         hint:
           "What a tap on a NON-active waveform means: aligned switches recording and carries the musical moment across, ignoring the tap's x-position; direct takes the tap literally on both axes and moves the aligned switch onto the strap of medallion buttons.",
       },
+      {
+        key: "annButtons",
+        label: "Annotation buttons",
+        options: ["merged", "split"],
+        hint:
+          "With the glass on, the annotation header's controls. merged (default): one button, the glass glyph and Jump to annotation, that jumps to the annotation's first region and sets the glass there. split: Jump and Mark side by side, as before. ?annButtons=split.",
+      },
       // The strap on its own switch (alpha testing, 2026-09-22): the faces are
       // wanted whatever the waveform tap means. See config.js's strap.
       {
@@ -706,6 +748,28 @@ const STUDY_PRESET = {
   // The switch cue (alpha-tester feedback, 2026-09-10).
   switchCue: "arrow",
   annotationColors: "theme",
+  // For the museum session of 2026-12-10 (user): the split layout, the quiz
+  // answers behind pull-tabs, the ribbon first (form labels only: the playing
+  // theme's pill was taken out again the same day), and the tour's
+  // hand-drawn loop.
+  explorers: "zone",
+  reveal: "peel",
+  ribbon: "first",
+  tourStyle: "loop",
+  // The audible strip glows (user, 2026-12-10).
+  activeStrip: "glow",
+  // The strap under the explorer zone, a sheet laid over it (user, 2026-12-10:
+  // "That's better. Add to preset for now").
+  strapUnder: "zone",
+  // A lower zone, so the glass's hook fits a 1080 x 1008 half (user, 2026-12-10).
+  zoneHeight: 330,
+  // The visitor's language picker, with the German drafts showing so it has two
+  // languages to offer (user, 2026-12-10: "Language selection into study defaults").
+  langPicker: "globe",
+  i18nDrafts: true,
+  // The story as a spiral notepad in handwriting (user, 2026-12-10).
+  dykSkin: "coil",
+  dykFont: "hand",
   // WHAT ALPHA TESTING HAS SETTLED ON (user, 2026-09-01). These four are no
   // longer "convenient to debug with" — they are the variants that keep
   // winning, so the button that resets the table now resets it to them:
@@ -714,10 +778,13 @@ const STUDY_PRESET = {
   //              rather than "chose what you are hearing".
   //   direct   — a waveform tap taken literally on both axes, with the
   //              aligned switch on the strap of medallion buttons.
+  //              REVERSED 2026-12-10 (user): a tap on a non-active waveform
+  //              now just switches, carrying the musical moment across
+  //              ("aligned"); the strap stays on regardless.
   //   glass    — the visitor's own listening marker on its hook.
   // (sideSlot: "annotations" above is the fourth, and it predates them.)
   turnPolicy: "request",
-  tapMode: "direct",
+  tapMode: "aligned",
   // The faces whatever the tap mode (alpha testing, user, 2026-09-22).
   strap: "on",
   marker: "glass",
@@ -905,7 +972,22 @@ export function mountStudyPanel(config, actions = {}) {
     if (here.has("screen")) params.set("screen", here.get("screen"));
     location.href = location.pathname + `?${params.toString()}`;
   });
-  footer.append(fit, reset, copy);
+  // THE IPAD PRESET (user, 2026-12-10): the staff preset as it stands, upright,
+  // scaled to fit both halves on an iPad, with the lowered zone.
+  const ipad = document.createElement("button");
+  ipad.type = "button";
+  ipad.className = "study-copy study-defaults";
+  ipad.textContent = "iPad defaults";
+  ipad.title = "Reset to the staff preset, upright and scaled for an iPad";
+  ipad.addEventListener("click", () => {
+    const params = new URLSearchParams();
+    const preset = { ...STUDY_PRESET, stageRotation: 0, uiScale: 0.7, zoneHeight: 330 };
+    for (const [key, value] of Object.entries(preset)) params.set(key, String(value));
+    const here = new URLSearchParams(location.search);
+    if (here.has("screen")) params.set("screen", here.get("screen"));
+    location.href = location.pathname + `?${params.toString()}`;
+  });
+  footer.append(fit, reset, ipad, copy);
 
   /**
    * Measure what a visitor can actually READ, and say so.

@@ -137,6 +137,10 @@ export function createTimeline({ concerts, language, dyk = null, portraitUrl }) 
       const img = document.createElement("img");
       img.className = "tl-portrait";
       img.alt = "";
+      // A press on an <img> starts the browser's own image drag, which takes the
+      // pointer from finger-drag.js: a page whose middle columns carry faces (the
+      // 2020s, once 2024–2027 had conductors) would not turn under a mouse drag.
+      img.draggable = false;
       img.decoding = "async";
       img.src = portraitUrl(path);
       med.appendChild(img);

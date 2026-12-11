@@ -3,8 +3,8 @@ from flask import Flask
 
 app = Flask(__name__)
 
-app.config['VERSION'] = '0.138.0'
-app.config['VERSION_DATE'] = '30 November 2026'
+app.config['VERSION'] = '0.142.0'
+app.config['VERSION_DATE'] = '10 December 2026'
 app.config['VERSION_DATE_ISO'] = datetime.strptime(app.config['VERSION_DATE'], '%d %B %Y').strftime('%Y-%m-%d')
 
 @app.context_processor

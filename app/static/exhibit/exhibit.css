@@ -141,6 +141,33 @@ html, body {
 #screen[data-stage-rotation="90"]  { transform: rotate(90deg) translateY(-100%); }
 #screen[data-stage-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 
+/* ?uiScale (config.js; the iPad demo, 2026-12-10): the same final-touch trick
+ * as the stage rotation above. The screen is laid out at 1/scale of the window
+ * and scaled down as one unit after layout, so nothing inside sees a different
+ * size; only code that turns pointer coordinates into layout distances divides
+ * by it (finger-drag.js screenScale). Composed with a stage rotation, the scale
+ * goes outermost. */
+#screen[data-ui-scale="on"] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: calc(100vw / var(--ui-scale));
+  height: calc(100vh / var(--ui-scale));
+  transform-origin: top left;
+  transform: scale(var(--ui-scale));
+}
+#screen[data-ui-scale="on"][data-stage-rotation="90"],
+#screen[data-ui-scale="on"][data-stage-rotation="270"] {
+  width: calc(100vh / var(--ui-scale));
+  height: calc(100vw / var(--ui-scale));
+}
+#screen[data-ui-scale="on"][data-stage-rotation="90"] {
+  transform: scale(var(--ui-scale)) rotate(90deg) translateY(-100%);
+}
+#screen[data-ui-scale="on"][data-stage-rotation="270"] {
+  transform: scale(var(--ui-scale)) rotate(270deg) translateX(-100%);
+}
+
 .vp {
   flex: 1 1 0;
   min-height: 0;   /* so the strips column can actually shrink */
@@ -294,6 +321,24 @@ html, body {
   text-shadow: var(--ex-glow);   /* legible over any waveform */
 }
 .strip.is-active .strip-label { color: var(--ex-label-active); }
+/* ?stripLabel=plate (roadmap 33; 2026-12-10): the caption on a plate of the
+ * strip's own ground, in a semibold sans, so ribbon blocks and waveform ink
+ * never run through the letters. Opt-in; halo leaves the shipped look alone. */
+.vp[data-strip-label="plate"] .strip-label {
+  top: 1px;
+  padding: 0 5px 1px;
+  border-radius: 3px;
+  font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: var(--strip-label-size, 13px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  background: color-mix(in srgb, var(--ex-surface) 90%, transparent);
+  text-shadow: none;
+}
+.vp[data-strip-label="plate"] .strip.is-active .strip-label {
+  box-shadow: inset 0 0 0 1px var(--ex-accent-border);
+}
 
 /* The wash layer (themes.js, the strips category's OPTIONAL tokens). Unset,
  * WaveSurfer's own order stands: the annotation washes (regions-container,
@@ -395,11 +440,12 @@ html, body {
 @container (max-width: 38px) { .strip-ws > div::part(short w1) { display: none; } }
 @container (max-width: 56px) { .strip-ws > div::part(short w2) { display: none; } }
 @container (max-width: 72px) { .strip-ws > div::part(short w3) { display: none; } }
-/* ?ribbonNames: none hides the short names, and only full outlines the
- * playing theme and shows its pill — and only while the music plays (the
- * user, 2026-11-17; main.js keeps #screen[data-playing]). */
-.vp[data-ribbon-names="none"] .strip-ws > div::part(short) { display: none; }
-#screen[data-playing="true"] .vp[data-ribbon-names="full"] .strip-ws > div::part(section l2 now) {
+/* ?ribbonNames: none and playing hide the short names; full and playing
+ * outline the playing theme and show its pill — and only while the music
+ * plays (the user, 2026-11-17; playing 2026-12-10; main.js keeps
+ * #screen[data-playing]). */
+.vp:is([data-ribbon-names="none"], [data-ribbon-names="playing"]) .strip-ws > div::part(short) { display: none; }
+#screen[data-playing="true"] .vp:is([data-ribbon-names="full"], [data-ribbon-names="playing"]) .strip-ws > div::part(section l2 now) {
   box-shadow: inset 0 0 0 1px var(--ex-accent-border);
 }
 .strip-ws > div::part(now-label) {
@@ -416,7 +462,7 @@ html, body {
   border: 1px solid var(--ex-accent-border);
   border-radius: 9px;
 }
-#screen[data-playing="true"] .vp[data-ribbon-names="full"] .strip-ws > div::part(now-label shown) {
+#screen[data-playing="true"] .vp:is([data-ribbon-names="full"], [data-ribbon-names="playing"]) .strip-ws > div::part(now-label shown) {
   display: block;
 }
 
@@ -610,7 +656,9 @@ html, body {
   pointer-events: none;
 }
 .strap-btn.is-active { color: var(--ex-on-accent); }
-.strap-btn.is-active::before { background: var(--ex-accent); }
+/* Not on a portrait disc: there the wash was overridden anyway, and a style
+ * change on the portrait's own box is what makes it repaint on selection. */
+.strap-btn.is-active:not(.has-portrait)::before { background: var(--ex-accent); }
 .strap-btn.is-active::after { border-color: var(--ex-thread-accent, transparent); }
 
 /* THE GEN-AI PORTRAIT on a strap button (first batch 2026-09-01), which is what
@@ -643,6 +691,12 @@ html, body {
   /* OPTIONAL --ex-strap-relief: the same shadow as a filter chain, shared
    * with the arrows — the shapes a box-shadow cannot follow. */
   filter: var(--ex-strap-relief, drop-shadow(0 1px 2px rgba(20, 10, 2, 0.35)));
+  /* ITS OWN LAYER (user, 2026-12-10: the portrait blanked for a moment when its
+   * medallion was first tapped). Selecting a medallion repaints the button; with
+   * the portrait painted into it, a browser that has dropped the image's decoded
+   * pixels (memory pressure while recordings preload) draws the disc empty until
+   * it decodes again. On a layer of its own the portrait is not repainted. */
+  will-change: transform;
 }
 .strap-btn.has-portrait > span { visibility: hidden; }
 /* No accent wash under a portrait. It was already invisible beneath an opaque
@@ -1276,6 +1330,9 @@ html, body {
  * between the two buttons instead of keeping them a pair, so mark takes one
  * only when it is the sole control in the row. */
 .ann-head > .ann-jump[hidden] ~ .ann-mark { margin-left: auto; }
+/* ?annButtons=merged (default since 2026-12-10): the jump carries the mark's
+ * glyph beside its words, and does both. */
+.ann-jump.ann-jump-merged { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .ann-mark-icon {
   flex: 0 0 auto;
   width: 15px;
@@ -1617,7 +1674,11 @@ html, body {
    * while it holds a card (below). */
   --zone-ground: color-mix(in srgb, var(--ex-bg) 85%, white);
   --zone-rail: 2px solid var(--ex-band-border, var(--ex-border-strong));
-  grid-template-rows: var(--zone-height, 386px) auto minmax(0, 1fr) auto;
+  /* SQUISH TO FIT (user, 2026-12-10): the zone's height is a ceiling, not a
+   * fixed track. The strips row takes its content's height, and the zone gives
+   * up the shortfall down to 250 px, so the top strip never slides under the
+   * zone and the glass's hook stays on the glass (zoneHeight in config.js). */
+  grid-template-rows: minmax(250px, var(--zone-height, 386px)) auto minmax(auto, 1fr) auto;
   grid-template-areas:
     "zone    zone"
     "toolbar side"
@@ -1644,6 +1705,56 @@ html, body {
   border-bottom: var(--zone-rail);
   box-shadow: 0 6px 10px -6px rgba(0, 0, 0, 0.55);
 }
+/* ?strapUnder=zone (the user's idea of 2026-12-01, tried 2026-12-10): the zone
+ * is a sheet laid over the strap. It widens left over the strap's reserved
+ * column and paints above the leather, which shows again below its foot; a
+ * deeper shadow where the sheet's edge crosses the leather sells the overlap.
+ * Opt-in: off leaves the shipped layout untouched (A/B rule). */
+.vp[data-strap="on"][data-explorers="zone"][data-strap-under="zone"] .vp-zone {
+  position: relative;
+  z-index: 2;
+  margin-left: calc(-1 * (var(--ex-strap-w, 52px) + 6px));
+  box-shadow: 0 8px 12px -6px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.vp[data-strap="on"][data-explorers="zone"][data-strap-under="zone"] .vp-zone::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: var(--ex-strap-w, 52px);
+  height: 16px;
+  margin-top: 2px;
+  background: radial-gradient(ellipse 60% 100% at 50% 0, rgba(0, 0, 0, 0.55), transparent 75%);
+  pointer-events: none;
+}
+/* Room for the glass's hook under the strap's down arrow: it hangs 54 px below
+ * the strips and is 49 px tall, past the bottom row's 44 px. Only for a lowered
+ * zone (zoneHeight below 386): the shipped zone fits the museum half as it is
+ * (spec 61.2), and the room would squish it. */
+.vp[data-side-slot][data-explorers="zone"][data-strap="on"][data-marker="glass"][data-zone-compact="on"] {
+  padding-bottom: 56px;
+}
+/* A SQUISHED zone's roster goes one column wider, so it needs fewer rows. The
+ * zone body is a size container; 340 px is where three columns of 48 px rows
+ * stop fitting the roster's seven rows. */
+.vp[data-explorers="zone"] .vp-zone-body { container: zonebody / size; }
+@container zonebody (max-height: 340px) {
+  .vp-zone-body .cv-roster {
+    grid-template-columns: repeat(var(--cv-cols-more, 4), minmax(0, 1fr));
+    /* 1fr, not fitRoster's --cv-track: that was measured for the three-column
+     * layout's seven rows, and pins these five to the same short height. */
+    grid-template-rows: repeat(var(--cv-rows-more, 5), minmax(0, 1fr));
+    /* The rows are ~35 px here, so the entry may not keep its 48 px floor: a
+     * smaller medallion and no padding, or the selected pill paints over the
+     * names above and below it (user, 2026-12-10). */
+    --cv-med: min(var(--cv-med-fit, 48px), 28px);
+  }
+  .vp-zone-body .cv-entry { min-height: 0; padding-block: 0; }
+}
+/* The compact tab row, when the zone is set below its shipped 386 px. */
+.vp[data-zone-compact="on"] .vp-zone-tabs { margin-bottom: 6px; }
+.vp[data-zone-compact="on"] .zone-tab { min-height: 36px; padding: 0 16px; }
+.vp[data-zone-compact="on"] .zone-close { width: 36px; height: 36px; }
 /* The tabs: the audience switch's pill language, one chip per explorer. */
 .vp-zone-tabs {
   display: flex;
@@ -1691,6 +1802,28 @@ html, body {
  * config.js's 36 px strips making the rest of the room. Closed, they centre. */
 .vp[data-explorers="zone"]:not([data-zone="closed"]) .strips { align-self: end; }
 .vp[data-explorers="zone"] .vp-now-section { bottom: calc(100% + 8px); }
+/* …EXCEPT UNDER THE STRAP (user, 2026-12-01). The strap's down arrow and the
+ * glass's hook hang below the strips, and on the museum's portrait half the
+ * resting glass fell 48 px off the screen. So here the strips HANG FROM THE
+ * TOOLBAR instead — the up arrow rising beside the audience switch — and the
+ * slack gathers below them, where the arrow and the glass go; the arrows, the
+ * hook's ring, and the gap between them shrink to make up the rest (1080×1920:
+ * the glass's foot now ends ~1 px above the screen edge, measured). The
+ * now-playing line moves under the strips, beside the chips. */
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .strips { align-self: start; }
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .vp-toolbar { margin-bottom: 2px; }
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .vp-now-section {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .strap-nav { height: 36px; }
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .strap-nav svg { height: 36px; }
+.vp[data-explorers="zone"]:not([data-zone="closed"])[data-strap="on"] .marker-hook {
+  top: calc(100% + 40px); /* 2 px + the 36 px arrow + 2 px */
+  width: 38px;
+  height: 38px;
+  margin-left: -19px;
+}
 .zone-tab {
   min-height: 44px;
   padding: 0 20px;
@@ -1878,6 +2011,10 @@ html, body {
   padding: 6px 0;
   background: var(--ex-bg);
 }
+/* The foot is pinned FOR ITS LISTEN BUTTON. A year with nothing to play has only
+ * the collection line there, and pinned, the story scrolled under it (user,
+ * 2026-12-10, 2021): such a foot stays in the flow, at the card's end. */
+.vp-card .yv-foot:not(:has(.yv-listen)) { position: static; }
 .vp-card .yv-programme { columns: 1; overflow: visible; }
 /* The conductor's head is what stays pinned, so in the card the portrait is a
  * third of the overlay's 180 px less: pinned at full size, face and name took
@@ -3005,10 +3142,8 @@ html, body {
  * The split layout (`?explorers=zone`, explorer-shell.js) keeps the cells in a
  * `.vp-chooser` and the story in a `.vp-card`, two roots that pulse together. */
 .vp-view[data-dyk-hint="1"] .yv-cell[data-dyk="1"]::before,
-.vp-view[data-dyk-hint="1"] .cv-entry[data-dyk="1"]::before,
 .vp-view[data-dyk-hint="1"] .dyk-heading::before,
 .vp-chooser[data-dyk-hint="1"] .yv-cell[data-dyk="1"]::before,
-.vp-chooser[data-dyk-hint="1"] .cv-entry[data-dyk="1"]::before,
 .vp-card[data-dyk-hint="1"] .dyk-heading::before {
   animation: ex-dyk-hint 460ms ease-in-out 2;
 }
@@ -3020,10 +3155,8 @@ html, body {
  * "these are the things that just changed", by fading rather than growing. */
 @media (prefers-reduced-motion: reduce) {
   .vp-view[data-dyk-hint="1"] .yv-cell[data-dyk="1"]::before,
-  .vp-view[data-dyk-hint="1"] .cv-entry[data-dyk="1"]::before,
   .vp-view[data-dyk-hint="1"] .dyk-heading::before,
   .vp-chooser[data-dyk-hint="1"] .yv-cell[data-dyk="1"]::before,
-  .vp-chooser[data-dyk-hint="1"] .cv-entry[data-dyk="1"]::before,
   .vp-card[data-dyk-hint="1"] .dyk-heading::before {
     animation: ex-dyk-hint-fade 460ms ease-in-out 2;
   }
@@ -3778,19 +3911,9 @@ html, body {
   -webkit-mask: var(--ex-icon-note) center / contain no-repeat;
   mask: var(--ex-icon-note) center / contain no-repeat;
 }
-.cv-entry[data-dyk="1"]::before {
-  content: "";
-  position: absolute;
-  z-index: 1;   /* over the face — see the note above */
-  left: calc(var(--cv-med) - 9px);
-  top: 50%;
-  margin-top: calc(var(--cv-med) / -2 - 2px);
-  width: 14px;
-  height: 10px;
-  background: var(--ex-accent-border);
-  -webkit-mask: var(--ex-icon-book) center / contain no-repeat;
-  mask: var(--ex-icon-book) center / contain no-repeat;
-}
+/* NO BOOK ON THE ROSTER (user, 2026-12-10): every conductor now has a story,
+ * so a mark on all of them says nothing. data-dyk stays (it still records the
+ * story, and the specs read it); only the year grid keeps its book. */
 /* The selected row is accent-FILLED, so the marks take the contrasting ink —
  * the year grid's own rule, which the roster had never needed while its marks
  * were dots: a dot only has to be seen, a pictogram has to be READ. Measured on

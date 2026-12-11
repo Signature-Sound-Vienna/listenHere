@@ -66,6 +66,33 @@ const DEFAULTS = {
   // the other 20. For the whole session, not only while the explorer is open:
   // WaveSurfer sizes its canvases once, at creation.
   stripHeightZone: 36,
+  // The strip caption (conductor · orchestra · year; roadmap 33, museum feedback
+  // "too hard to read"). "halo": as shipped, the theme's type with a glow.
+  // "plate": a semibold sans on a plate of the strip's own ground, so it never
+  // crosses the ribbon's blocks or the waveform's ink (2026-12-10, opt-in for
+  // the museum session). stripLabelSize: the plate's type size in CSS px.
+  // The strap under the explorer zone (user's idea, 2026-12-01; tried
+  // 2026-12-10): "zone" widens the zone over the strap's column, so the
+  // leather runs underneath it like a strap under a sheet laid on top.
+  // "off" (shipped): the strap runs the full height beside the zone.
+  strapUnder: "off",
+  // The explorer zone's height in px (user, 2026-12-10: the glass fell off a
+  // 1080 x 1008 half). It is a CEILING: the zone gives up height, down to
+  // 250 px, so the strips, the strap's arrows, and the glass's hook always fit
+  // below it. Below 386 (shipped) the zone's tab row also compacts to 36 px.
+  zoneHeight: 386,
+  // A uniform scale for the whole screen (user, 2026-12-10, the iPad demo):
+  // 1 is the shipped size. Below 1 the screen is laid out larger and scaled
+  // down as one final transform on #screen, like stageRotation, so a small
+  // display shows the full table at the cost of smaller type and targets.
+  uiScale: 1,
+  // The annotation header's buttons with the glass on (user, 2026-12-10):
+  // "merged" (default) — one button, the glass glyph and "Jump to annotation",
+  // that jumps and then sets the glass there; "split" — the Jump and the Mark
+  // buttons side by side, as before.
+  annButtons: "merged",
+  stripLabel: "halo",
+  stripLabelSize: 13,
   middleBandHeight: 96, // conductor, year, portrait — and NO UI labels (plan §6.3)
   // How the shared band handles being read from two opposite sides at once —
   // plan §4.3's orientation question, pulled forward by user feedback after the
@@ -470,7 +497,9 @@ const DEFAULTS = {
   ribbonMix: 8,
   // Theme names INSIDE the strips (the caption above them always names the
   // form and theme playing now). "none": form labels only, as first built —
-  // the user's lean once the caption existed (2026-11-17). "short": each
+  // the user's lean once the caption existed (2026-11-17). "playing": form
+  // labels, plus full's outline and pill on the playing theme (the staff
+  // preset, 2026-12-10). "short": each
   // recurring theme's short name where it fits. "full": those, plus the
   // playing theme's full name in a pill on the audible strip.
   ribbonNames: "none",

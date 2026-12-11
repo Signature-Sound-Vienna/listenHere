@@ -92,14 +92,16 @@ test.describe('64. Exhibit language picker', () => {
   });
 
   // 64.4 Mirrored, the band copy facing a half follows it; the piece title is
-  // tagged with the language it is actually in (English until M5 brings German).
+  // tagged with the language it is actually in (German since M5, 0.140.0: the
+  // Fledermaus title is a draft, and PICKER shows drafts).
   test('64.4 mirrored, the band copy facing the far half takes its language', async ({ page }) => {
     await boot(page, `${PICKER}&bandOrientation=mirrored`);
     await pick(page, 1, 'Deutsch');
     const clusters = page.locator('.mb-cluster');
     await expect(clusters.nth(0)).toHaveAttribute('lang', 'en');
     await expect(clusters.nth(1)).toHaveAttribute('lang', 'de');
-    await expect(clusters.nth(1).locator('.mb-piece-title')).toHaveAttribute('lang', 'en');
+    await expect(clusters.nth(0).locator('.mb-piece-title')).toHaveAttribute('lang', 'en');
+    await expect(clusters.nth(1).locator('.mb-piece-title')).toHaveAttribute('lang', 'de');
   });
 
   // 64.5 A running tour ends: its words were laid out in the old language.

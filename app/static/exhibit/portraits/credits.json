@@ -237,9 +237,9 @@
         "template": "tools/portrait_restyle/prompts/p4.txt",
         "templateSha256": "8c2e598f942a890c3ed681d0fee3998291ae9f4d66c3997f4060a59b59b2c3b0",
         "seed": 2,
-        "render": "jansons-p4-s2",
+        "render": "jansons.greying-p4-s2",
         "log": "tools/portrait_restyle/renders.jsonl",
-        "sourcePhoto": "jansons"
+        "sourcePhoto": "jansons.greying"
       }
     },
     "Georges Prêtre": {
@@ -376,6 +376,46 @@
       "path": "portraits/schmid.webp",
       "placeholder": true,
       "why": "IDENTITY UNRESOLVED, so nothing is searched for. The only conductor called Kurt Schmid on Wikidata (Q692485) died in 2000, and the recording carrying this name is dated 2003, so they are probably not the same person."
+    },
+    "Yannick Nézet-Séguin": {
+      "path": "portraits/nezet-seguin.webp",
+      "artist": "Quincena Musical",
+      "attribution": true,
+      "licence": "CC BY 2.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by/2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:R%C3%B3tterdam-_Yannick_N%C3%A9zet-S%C3%A9guin40_(14874253518).jpg",
+      "photoYear": 2014,
+      "restrictions": null,
+      "illustrated": true,
+      "illustration": {
+        "model": "Qwen-Image-Edit-2511 (Q6_K GGUF) with the Lightning 4-step LoRA, run locally",
+        "template": "tools/portrait_restyle/prompts/p3.txt",
+        "templateSha256": "14f583d0881741c156524482d08e7271c4153edb9e5fea63bfda68cc351e16b7",
+        "seed": 1,
+        "render": "nezet-seguin.widelight-p3-s1",
+        "log": "tools/portrait_restyle/renders.jsonl",
+        "sourcePhoto": "nezet-seguin.widelight"
+      }
+    },
+    "Tugan Sokhiev": {
+      "path": "portraits/sokhiev.webp",
+      "artist": "Philo Toutou",
+      "attribution": true,
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Tugan_Sokhiev_at_the_Philharmonie_de_Paris_2.jpg",
+      "photoYear": 2025,
+      "restrictions": null,
+      "illustrated": true,
+      "illustration": {
+        "model": "Qwen-Image-Edit-2511 (Q6_K GGUF) with the Lightning 4-step LoRA, run locally",
+        "template": "tools/portrait_restyle/prompts/p3.txt",
+        "templateSha256": "14f583d0881741c156524482d08e7271c4153edb9e5fea63bfda68cc351e16b7",
+        "seed": 1,
+        "render": "sokhiev-p3-s1",
+        "log": "tools/portrait_restyle/renders.jsonl",
+        "sourcePhoto": "sokhiev"
+      }
     }
   }
 }

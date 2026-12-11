@@ -18,12 +18,14 @@
     "muti": {"render": "muti.wide-p4-s3", "why": "reframed for breathing space; seeds 1 and 2 darken his hair and take years off, 3 keeps the grey (user, 2026-11-28)"},
     "harnoncourt": {"render": "harnoncourt-p3-s1"},
     "ozawa": {"render": "ozawa-p3-s1"},
-    "jansons": {"render": "jansons-p4-s2", "why": "with a facts sentence (p3 darkened his hair and de-aged him in every seed); seed 2 (user, 2026-11-28)"},
+    "jansons": {"render": "jansons.greying-p4-s2", "why": "greying light-brown hair as in the 2015 source; the 'silver-grey' sentence's jansons-p4-s2 (2026-11-28) came out 'very white' (user); seed 2 (user, 2026-12-10)"},
     "pretre": {"render": "pretre-p3-s1"},
     "barenboim": {"render": "barenboim-p3-s1"},
     "welser-moest": {"render": "welser-moest-p3-s1"},
     "dudamel": {"render": "dudamel-p3-s1"},
     "thielemann": {"render": "thielemann.michelides-p3-s3", "why": "from the 2015 Michelides photograph instead of the unflattering 2024 one (user, 2026-11-27)"},
-    "nelsons": {"render": "nelsons-p3-s1"}
+    "nelsons": {"render": "nelsons-p3-s1"},
+    "nezet-seguin": {"render": "nezet-seguin.widelight-p3-s1", "why": "wider crop (chin in) and lighter hair and brows in the facts, re-rendered from the 2014 Rotterdam photograph, seed 1 (user, 2026-12-10)"},
+    "sokhiev": {"render": "sokhiev-p3-s1", "why": "from the 2025 Paris photograph (photo 2), seed 1 (user, 2026-12-10)"}
   }
 }

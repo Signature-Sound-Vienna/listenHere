@@ -215,5 +215,75 @@
       ]
     },
     "_why": "2026-11-28: reframed for breathing space in the medallion (user); same photograph, so the credit is unchanged"
+  },
+  "nezet-seguin.eastop": {
+    "source": {
+      "file": "Yannick Nézet Séguin.jpg",
+      "crop": [
+        0.5,
+        0.22,
+        0.4
+      ],
+      "year": 2018,
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "author": "Nicholas Eastop - Scenkonstmuseet",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Yannick_N%C3%A9zet_S%C3%A9guin.jpg"
+    },
+    "_why": "Trial 2026-12-10: a 2018 rehearsal photograph, closer to how he looks now (short hair, stubble); in a T-shirt, so the prompt's concert suit replaces it."
+  },
+  "sokhiev.paris1": {
+    "source": {
+      "file": "Tugan Sokhiev at the Philharmonie de Paris 1.jpg",
+      "crop": [
+        0.5,
+        0.21,
+        0.58
+      ],
+      "year": 2025,
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "author": "Philo Toutou",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Tugan_Sokhiev_at_the_Philharmonie_de_Paris_1.jpg"
+    },
+    "_why": "Trial 2026-12-10: the same concert, a clearer face but a smaller original (719 x 1080)."
+  },
+  "jansons.greying": {
+    "facts": "He is 72 years old, with thick greying light-brown hair brushed back (brown with grey through it, not white), pale blue eyes and fair, lined skin.",
+    "basis": {
+      "hair": "seen: the 2015 colour source shows greying brown hair; the user found the 'silver-grey' sentence's renders 'very white' (2026-12-10)"
+    },
+    "_why": "2026-12-10: the shipped jansons-p4-s2 came from the 'thick silver-grey hair' sentence and is too white; the same photograph and crop with the hair as the source shows it."
+  },
+  "nezet-seguin.wide": {
+    "source": {
+      "crop": [
+        0.39,
+        0.3,
+        0.66
+      ]
+    },
+    "_why": "2026-12-10: zoomed out so the chin is not cut off (user); same photograph, so the credit is unchanged"
+  },
+  "nezet-seguin.lighter": {
+    "source": {
+      "crop": [
+        0.39,
+        0.3,
+        0.66
+      ]
+    },
+    "_why": "2026-12-10: an EDIT of the illustration nezet-seguin.wide-p3-s1 (copied in as this variant's input), prompt prompts/lighten.txt: hair and brows slightly lighter (user); same photograph, so the credit is unchanged"
+  },
+  "nezet-seguin.widelight": {
+    "source": {
+      "crop": [
+        0.39,
+        0.3,
+        0.66
+      ]
+    },
+    "facts": "He has short light-brown hair, receding at the temples, and light-brown eyebrows.",
+    "_why": "2026-12-10: the wide crop re-rendered from the photograph with lighter hair and brows in the facts (user)"
   }
 }

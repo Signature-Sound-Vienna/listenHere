@@ -896,7 +896,7 @@ test.describe('35. Week 2 — the study panel and themes', () => {
       // keeps winning. `request` also changes what the turn state MEANS —
       // entitlement rather than attribution.
       'turnPolicy=request',
-      'tapMode=direct',
+      'tapMode=aligned', // was direct until 2026-12-10 (user)
       'strap=on',
       'marker=glass',
       'audienceAll=true',

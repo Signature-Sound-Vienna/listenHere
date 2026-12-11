@@ -98,6 +98,8 @@ import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 
+from prep_exhibit_i18n import ContentMerge, SheetError
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIECE = "fledermaus"
 SCHEMA = "lh-exhibit-payload/1"
@@ -276,7 +278,7 @@ PIECES = {
         "needs_hand_placement": set(),
         "wav_dir": "app/static/wav/Kaiserwalzer",
         "audio_subdir": "kaiserwalzer",
-        "title": {"en": "Kaiser-Walzer", "de": "Kaiser-Walzer"},
+        "title": {"en": "Kaiser-Walzer"},  # German: content/i18n/de/sections.md
         "composer": "Johann Strauss II",
         "opus": "op. 437",
         "alignment_is_hq": False,
@@ -359,7 +361,7 @@ PIECES = {
         "needs_hand_placement": set(),
         "wav_dir": "app/static/wav/Pizzicato",
         "audio_subdir": "pizzicato",
-        "title": {"en": "Pizzicato-Polka", "de": "Pizzicato-Polka"},
+        "title": {"en": "Pizzicato-Polka"},  # German: content/i18n/de/sections.md
         "composer": "Johann Strauss II and Josef Strauss",
         "opus": None,
         "alignment_is_hq": True,
@@ -1094,6 +1096,52 @@ def build_sections(args, sets, overrides, warnings):
     return {"toolkit": timed["toolkit"], "list": out}
 
 
+def merge_translations(annotations, sections, warnings):
+    """Every language's translations, from content/i18n/<lang>/annotations-<piece>.md
+    and sections.md (i18n step M5, 2026-12-01), merged into the English maps the
+    payload already carries. Runs AFTER apply_texts(): the sheets translate the text
+    the exhibit SHOWS (measured: 100 % match after the overrides, 16 Kaiser-Walzer
+    units stale before them). Returns (title, the payload's `i18n` block).
+
+    A reviewed unit lands as "de", a draft as "de~draft" (read only under
+    ?i18nDrafts=1); see prep_exhibit_i18n.ContentMerge. German lives in the sheets
+    only: a PIECES title carrying a language other than English is warned about."""
+    extra = sorted(k for k in PIECE_TITLE if k != "en")
+    if extra:
+        warnings.add("title-language-outside-sheets",
+                     f"PIECES[{PIECE!r}]['title'] carries {', '.join(extra)}; translations "
+                     f"belong in content/i18n/<lang>/sections.md as piece:{PIECE}/title")
+    try:
+        merge = ContentMerge([f"annotations-{PIECE}", "sections"],
+                             scope=(f"ann:{PIECE}/", f"section:{PIECE}/", f"piece:{PIECE}/"))
+    except SheetError as e:
+        sys.exit(f"error: {e}")
+    t = merge.text
+    title = t(f"piece:{PIECE}/title", dict(PIECE_TITLE))
+    for ann in annotations:
+        base = f"ann:{PIECE}/{ann['id']}"
+        ann["label"] = t(f"{base}/label", ann["label"])
+        ann["description"] = t(f"{base}/description", ann["description"])
+        for reg in ann["regions"]:
+            reg["label"] = t(f"{base}/regions/{reg['id']}/label", reg["label"])
+        for tgt in ann["targets"]:
+            tgt["description"] = t(f"{base}/targets/{tgt['file']}/description", tgt["description"])
+        for g in ann["grouping"]["groups"]:
+            g["label"] = t(f"{base}/groups/{g['groupId']}/label", g["label"])
+        ann["groupNotes"] = {k: t(f"{base}/groupNotes/{k}", v) for k, v in ann["groupNotes"].items()}
+        for c in ann["comparisons"]:
+            c["text"] = t(f"{base}/comparisons/{c['id']}", c["text"])
+    for s in (sections or {}).get("list", []):
+        s["label"] = t(f"section:{PIECE}/{s['id']}/label", s["label"])
+        s["short"] = t(f"section:{PIECE}/{s['id']}/short", s["short"])
+    block, lines, problems = merge.finish()
+    for line in lines:
+        log(line)
+    if problems:
+        sys.exit("error: " + "\nerror: ".join(problems))
+    return title, block
+
+
 def step_payload(args, sets, warnings):
     log("payload:")
     verify_pairs(sets, warnings)
@@ -1123,6 +1171,7 @@ def step_payload(args, sets, warnings):
         overrides = load_overrides(overrides_path, warnings)
         log("  overrides: none — this piece has no annotation sets")
     sections = build_sections(args, sets, overrides, warnings)
+    title, i18n = merge_translations(annotations, sections, warnings)
     mei_path = os.path.join(args.data_dir, f"{PIECE}.mei")
     mei_sha = sha256_file(mei_path) if os.path.exists(mei_path) else None
     pin = mei_pin(score_set(sets)["header"])
@@ -1138,7 +1187,7 @@ def step_payload(args, sets, warnings):
         "schema": SCHEMA,
         "piece": {
             "id": PIECE,
-            "title": PIECE_TITLE,
+            "title": title,
             "composer": PIECE_COMPOSER,
             "opus": PIECE_OPUS,  # None is a fact for Die Fledermaus — see PIECE_OPUS
             "ref": hq_header.get("ref"),
@@ -1162,6 +1211,7 @@ def step_payload(args, sets, warnings):
         "sections": sections,
         "score": score_set(sets)["body"].get("score") if args.with_score else None,
         "warnings": list(warnings),
+        "i18n": i18n,
     }
     out = os.path.join(args.data_dir, f"{PIECE}.json")
     with open(out, "w", encoding="utf-8") as fh:

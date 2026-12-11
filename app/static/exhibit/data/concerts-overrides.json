@@ -9,7 +9,9 @@
     "(2024 onwards). Every entry needs `_disposition` ('editorial' — a ruling; or",
     "'until-upstream-fixed' — an archive error), a `source` naming where the fact",
     "was checked, and `\"verified\": true` once a person has checked it. UNVERIFIED",
-    "ENTRIES ARE NOT APPLIED: the tool names them on every run instead.",
+    "ENTRIES ARE NOT APPLIED: the tool names them on every run instead. A list in",
+    "`verified` (`[\"date\", \"conductor\", \"sources\"]`) names the fields checked so far;",
+    "only those land, and the rest are named as waiting.",
     "",
     "Fields patch the year's entry as generated: `conductor`, `date`, `title`,",
     "`programme` (the whole list), `note`. A contradiction is ruled PER ITEM instead:",
@@ -108,15 +110,22 @@
       }
     },
     "2024": {
-      "_what": "Concert after the 2022 archive scrapes — the grid shows the year empty until this entry is verified.",
+      "_what": "Concert after the 2022 archive scrapes — date, conductor, and programme verified and shown.",
       "_note": "Authored by Claude on 2026-09-03 from the orchestra's own programme page (URL in source/sources); the three encores are from the German Wikipedia article for the year (ORF-cited) — the official page lists none. UNVERIFIED until a person checks programme and encores against the printed programme or the recording.",
+      "_verified": "date and conductor checked on 2026-12-01 against the orchestra's concert page (https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10466/: 'Montag, 1. Jänner 2024', 'Dirigent Christian Thielemann') and the conductor list in https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker. Checked by Claude at the user's request. PROGRAMME checked on 2026-12-10 against the Musikverein's archive (https://musikverein.at/konzert/wiener-philharmoniker-0004d0aa/, data https://spielplan.musikverein.at/e/0004d0aa.json), at the user's request: every item agrees in order and work with the orchestra's page; spellings differ only (the transcription keeps the orchestra's). The Musikverein flags no encores for 2024; its order ends with the same three items (Jockey-Polka, Donauwalzer, Radetzky-Marsch) that the German Wikipedia (ORF-cited) gives as the encores, so their encore marks rest on Wikipedia. Its 30 December 2023 preview (https://musikverein.at/konzert/wiener-philharmoniker-0004d09d/) has the same programme.",
       "_disposition": "editorial",
       "source": "Wiener Philharmoniker, Programm Neujahrskonzert 2024, https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10466/ (read 2026-09-03); encores: https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker_2024",
-      "verified": false,
+      "verified": [
+        "date",
+        "conductor",
+        "sources",
+        "programme"
+      ],
       "date": "2024-01-01",
       "conductor": "Christian Thielemann",
       "sources": {
-        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10466/"
+        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10466/",
+        "musikverein": "https://musikverein.at/konzert/wiener-philharmoniker-0004d0aa/"
       },
       "programme": [
         {
@@ -197,15 +206,22 @@
       ]
     },
     "2025": {
-      "_what": "Concert after the 2022 archive scrapes — the grid shows the year empty until this entry is verified.",
+      "_what": "Concert after the 2022 archive scrapes — date, conductor, and programme verified and shown.",
       "_note": "Authored by Claude on 2026-09-03 from the orchestra's own programme page (URL in source/sources); the three encores are from the German Wikipedia article for the year (ORF-cited) — the official page lists none. UNVERIFIED until a person checks programme and encores against the printed programme or the recording. Spellings kept as the official page writes them ('Polka francaise', 'Entweder - oder!'); the Wikipedia article writes 'Ferdinandus-Walzer' without the op. 10 and credits 'Fidele Brüder' to 'Joseph Hellmesberger' without the generation.",
+      "_verified": "date and conductor checked on 2026-12-01 against the orchestra's concert page (https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10645/: 'Mittwoch, 1. Jänner 2025', 'Dirigent Riccardo Muti') and the conductor list in https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker. Checked by Claude at the user's request. PROGRAMME checked on 2026-12-10 against the Musikverein's archive (https://musikverein.at/konzert/wiener-philharmoniker-000539c5/, data https://spielplan.musikverein.at/e/000539c5.json), at the user's request: every item agrees in order and work with the orchestra's page; spellings differ only (the transcription keeps the orchestra's). The Musikverein flags the same three encores.",
       "_disposition": "editorial",
       "source": "Wiener Philharmoniker, Programm Neujahrskonzert 2025, https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10645/ (read 2026-09-03); encores: https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker_2025",
-      "verified": false,
+      "verified": [
+        "date",
+        "conductor",
+        "sources",
+        "programme"
+      ],
       "date": "2025-01-01",
       "conductor": "Riccardo Muti",
       "sources": {
-        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10645/"
+        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10645/",
+        "musikverein": "https://musikverein.at/konzert/wiener-philharmoniker-000539c5/"
       },
       "programme": [
         {
@@ -282,15 +298,22 @@
       ]
     },
     "2026": {
-      "_what": "Concert after the 2022 archive scrapes — the grid shows the year empty until this entry is verified.",
+      "_what": "Concert after the 2022 archive scrapes — date, conductor, and programme verified and shown.",
       "_note": "Authored by Claude on 2026-09-03 from the orchestra's own programme page (URL in source/sources); the three encores are from the German Wikipedia article for the year (ORF-cited) — the official page lists none. UNVERIFIED until a person checks programme and encores against the printed programme or the recording. Discrepancy to check: the official page gives the Diplomaten-Polka as op. 448, the Wikipedia article as op. 488 (448 is taken here). Wikipedia also writes 'Malapou-Galoppe, op. 148 Nr. 1' and credits the Cirkus encore to 'Philipp Fahrbach der Jüngere'.",
+      "_verified": "date and conductor checked on 2026-12-01 against the orchestra's concert page (https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10738/: 'Donnerstag, 1. Jänner 2026', 'Dirigent Yannick Nézet-Séguin') and the conductor list in https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker. Checked by Claude at the user's request. PROGRAMME checked on 2026-12-10 against the Musikverein's archive (https://musikverein.at/konzert/wiener-philharmoniker-0005708d/, data https://spielplan.musikverein.at/e/0005708d.json), at the user's request: every item agrees in order and work with the orchestra's page; spellings differ only (the transcription keeps the orchestra's). The Musikverein gives the Diplomaten-Polka as op. 448 (as the orchestra's page; Wikipedia's 488 is wrong) and the Malapou-Galoppe as op. 148/1, and flags the same three encores, but credits the first only as 'Fahrbach', with no opus: 'Philipp Fahrbach d.J.' and op. 110 rest on Wikipedia.",
       "_disposition": "editorial",
       "source": "Wiener Philharmoniker, Programm Neujahrskonzert 2026, https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10738/ (read 2026-09-03); encores: https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker_2026",
-      "verified": false,
+      "verified": [
+        "date",
+        "conductor",
+        "sources",
+        "programme"
+      ],
       "date": "2026-01-01",
       "conductor": "Yannick Nézet-Séguin",
       "sources": {
-        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10738/"
+        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10738/",
+        "musikverein": "https://musikverein.at/konzert/wiener-philharmoniker-0005708d/"
       },
       "programme": [
         {
@@ -369,6 +392,23 @@
           "encore": true
         }
       ]
+    },
+    "2027": {
+      "_what": "Concert after the 2022 archive scrapes, announced by the orchestra on 1 January 2026 — date and conductor only; the programme is not authored here.",
+      "_verified": "date and conductor checked on 2026-12-01 against the orchestra's concert page (https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10876/: 'Freitag, 1. Jänner 2027', 'Dirigent Tugan Sokhiev'), its announcement (https://www.wienerphilharmoniker.at/de/magazin/das-neujahrskonzert-2027-wird-von-tugan-sokhiev-geleitet/6227, 1 January 2026), ORF (https://wien.orf.at/stories/3336165/), and the conductor list in https://de.wikipedia.org/wiki/Neujahrskonzert_der_Wiener_Philharmoniker. Checked by Claude at the user's request.",
+      "_note": "Spelled as the orchestra writes it, in German and English alike; ORF and the German Wikipedia write 'Tugan Sochijew'. The concert page already lists a programme; it is not transcribed here (a future concert's programme can still change).",
+      "_disposition": "editorial",
+      "source": "Wiener Philharmoniker, Neujahrskonzert 2027, https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10876/ (read 2026-12-01)",
+      "verified": [
+        "date",
+        "conductor",
+        "sources"
+      ],
+      "date": "2027-01-01",
+      "conductor": "Tugan Sokhiev",
+      "sources": {
+        "philharmoniker": "https://www.wienerphilharmoniker.at/de/konzerte/neujahrskonzert/10876/"
+      }
     }
   }
 }

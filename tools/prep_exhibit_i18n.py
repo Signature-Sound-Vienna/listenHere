@@ -37,14 +37,25 @@ reported (§6 #5, ruled 2026-11-30); the normalisation is there so that a change
 nobody needs to translate again (roadmap 39's typographic apostrophes) stales
 nothing.
 
-## What this step covers, and what it does not yet
+## Who compiles what
 
-Only the `ui` domain reaches the runtime here: it compiles to
-`app/static/exhibit/data/i18n/ui.js`, which `exhibit/i18n.js` imports and hands to
-`strings.js` before the first paint. The content sheets (dyk-*, annotations-*, sections, misc)
-are parsed and validated and counted, but their staleness can only be judged
-against the source the other prep tools read, so they are merged (and checked)
-by those tools in steps M4 and M5.
+The `ui` domain compiles here, to `app/static/exhibit/data/i18n/ui.js`, which
+`exhibit/i18n.js` imports and hands to `strings.js` before the first paint.
+
+The content sheets ride in the payloads (§3.4), merged by the tools that build
+them through `ContentMerge` below (steps M4, M5, 2026-12-01):
+
+    dyk-years, dyk-conductors   tools/prep_exhibit_dyk.py       -> data/dyk.json
+    annotations-<piece>,        tools/prep_exhibit_data.py      -> data/<piece>.json
+      sections (+ piece titles)
+    misc (the Scholz note)      tools/prep_exhibit_metadata.py  -> data/metadata.json
+
+Each output carries an `i18n` block (the sheets' SHA-256, the ids it looked up,
+and per language the stale, missing, and orphaned ids). `--report` reads those
+blocks back, so it judges staleness against the English the exhibit shows
+without needing the authored sources; `--check` also fails when an output
+predates an edited sheet (the piece payloads are gitignored, so nothing else
+would notice).
 
 ## Visibility
 
@@ -74,7 +85,8 @@ ROOT = Path(__file__).resolve().parent.parent
 I18N_DIR = ROOT / "content" / "i18n"
 REGISTRY_PATH = I18N_DIR / "languages.json"
 STRINGS_JS = ROOT / "app" / "static" / "exhibit" / "strings.js"
-OUT_DIR = ROOT / "app" / "static" / "exhibit" / "data" / "i18n"
+DATA_DIR = ROOT / "app" / "static" / "exhibit" / "data"
+OUT_DIR = DATA_DIR / "i18n"
 
 STATUSES = ("missing", "draft", "reviewed", "existing")
 SHOWN = ("reviewed", "existing")
@@ -250,7 +262,194 @@ def check_ui(lang, units, english):
     return out
 
 
+# --- merging content into the payloads (steps M4, M5) -----------------------
+
+
+def sheet_sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class ContentMerge:
+    """Merge one or more content sheets into the `{lang: text}` maps a prep tool
+    emits. Used by prep_exhibit_dyk.py, prep_exhibit_data.py, and
+    prep_exhibit_metadata.py, so there is one parser and one rule:
+
+      * a `reviewed` or `existing` unit is emitted as `"<lang>"`, a `draft` as
+        `"<lang>~draft"` (read only under ?i18nDrafts=1), a `missing` one not at all;
+      * a STALE unit (its `src` no longer matches the English being merged into)
+        is still emitted, and reported (§6 #5);
+      * the English is the text the exhibit SHOWS, i.e. after every editorial
+        override (measured 2026-12-01: the sheets match it 100 %, and 16
+        Kaiser-Walzer units would read as stale against the pre-override text).
+
+    Unit ids are BUILT by the caller from the data (`ann:<piece>/<id>/label`),
+    never parsed out of headings: file and conductor names carry spaces, dots,
+    and parentheses.
+
+    `scope` limits orphan reporting to the ids this run is responsible for (a
+    piece tool reads sections.md, which holds every piece's sections).
+    """
+
+    def __init__(self, domains, scope=("",)):
+        self.reg = read_registry()
+        self.source = self.reg["source"]
+        self.scope = tuple(scope)
+        self.sheets = []   # (lang, domain, path)
+        self.units = {}    # lang -> {id: unit}
+        self.where = {}    # (lang, id) -> "path:line"
+        for lang in self.reg["languages"]:
+            if lang == self.source:
+                continue
+            self.units[lang] = {}
+            for domain in domains:
+                path = I18N_DIR / lang / f"{domain}.md"
+                if not path.exists():
+                    continue
+                header, units = read_sheet(path)
+                if header.get("lang") != lang:
+                    raise SheetError(f"{path}: header says lang={header.get('lang')!r}, "
+                                     f"directory says {lang!r}")
+                self.sheets.append((lang, domain, path))
+                for u in units:
+                    if u["id"] in self.units[lang]:
+                        raise SheetError(f"{path}:{u['line']}: unit {u['id']!r} is in two sheets")
+                    self.units[lang][u["id"]] = u
+                    self.where[(lang, u["id"])] = f"{path.relative_to(ROOT)}:{u['line']}"
+        self.seen = set()
+        self.stats = {lang: {"shown": 0, "draft": 0, "stale": [], "missing": []}
+                      for lang in self.units}
+        self.problems = []  # fatal
+        self.warnings = []
+
+    def text(self, unit_id, value):
+        """Return `value` (a language map, or None) with every language's
+        translation of `unit_id` added. A map with no source text is returned as is."""
+        if not isinstance(value, dict) or not (value.get(self.source) or "").strip():
+            return value
+        english = value[self.source]
+        self.seen.add(unit_id)
+        out = {k: v for k, v in value.items()}
+        for lang, units in self.units.items():
+            st = self.stats[lang]
+            u = units.get(unit_id)
+            if u is None or u["status"] == "missing":
+                st["missing"].append(unit_id)
+                continue
+            tag = lang if u["status"] in SHOWN else lang + DRAFT_SUFFIX
+            out[tag] = u["text"]
+            st["shown" if u["status"] in SHOWN else "draft"] += 1
+            if u["src"] != src_hash(english):
+                st["stale"].append(unit_id)
+            for issue in placeholder_issues(english, u["text"]):
+                msg = f"{self.where[(lang, unit_id)]}: {unit_id}: {issue}"
+                (self.problems if u["status"] in SHOWN else self.warnings).append(msg)
+        return out
+
+    def finish(self):
+        """Close the run: completeness rules, a log, and the provenance block the
+        tool writes into its output as `"i18n"` (read back by --report/--check)."""
+        orphaned = {}
+        for lang, units in self.units.items():
+            orphaned[lang] = sorted(i for i in units
+                                    if i not in self.seen and i.startswith(self.scope))
+            info = self.reg["languages"][lang]
+            st = self.stats[lang]
+            if info.get("status") == "published" and (st["missing"] or st["draft"]):
+                self.problems.append(
+                    f"{lang} is published but incomplete here: "
+                    f"{len(st['missing'])} missing, {st['draft']} draft")
+        lines = []
+        for lang, st in self.stats.items():
+            lines.append(
+                f"  i18n {lang}: {st['shown']} reviewed, {st['draft']} draft, "
+                f"{len(st['stale'])} stale, {len(st['missing'])} missing, "
+                f"{len(orphaned[lang])} orphaned")
+            for kind in ("stale", "missing"):
+                for i in st[kind]:
+                    lines.append(f"    {kind}: {i}")
+            for i in orphaned[lang]:
+                lines.append(f"    orphaned: {i} ({self.where[(lang, i)]})")
+        for w in self.warnings:
+            lines.append(f"    warning: {w}")
+        block = {
+            "sheets": {str(p.relative_to(ROOT)): sheet_sha256(p) for _, _, p in self.sheets},
+            "scope": list(self.scope),
+            "seen": sorted(self.seen),
+            "languages": {
+                lang: {"reviewed": st["shown"], "draft": st["draft"], "stale": st["stale"],
+                       "missing": st["missing"], "orphaned": orphaned[lang]}
+                for lang, st in self.stats.items()
+            },
+        }
+        return block, lines, self.problems
+
+
 # --- compiling --------------------------------------------------------------
+
+
+PAYLOAD_TOOLS = {
+    "dyk.json": "tools/prep_exhibit_dyk.py",
+    "metadata.json": "tools/prep_exhibit_metadata.py",
+}
+
+
+def domain_of(unit_id):
+    """The sheet (domain) a content unit id belongs in."""
+    kind, _, rest = unit_id.partition(":")
+    head = rest.split("/", 1)[0]
+    return {"dyk": f"dyk-{head}", "ann": f"annotations-{head}", "section": "sections",
+            "piece": "sections", "meta": "misc"}.get(kind)
+
+
+def read_payload_blocks():
+    """The `i18n` blocks the content tools wrote into their outputs (M4, M5):
+    {output filename: block}. The outputs are partly gitignored, so a fresh
+    checkout may have none; their domains then report "—"."""
+    blocks = {}
+    for path in sorted(DATA_DIR.glob("*.json")):
+        if path.name.endswith("-overrides.json") or path.name == "concerts.json":
+            continue
+        try:
+            block = json.loads(path.read_text(encoding="utf-8")).get("i18n")
+        except (OSError, ValueError):
+            continue
+        if isinstance(block, dict) and "sheets" in block:
+            blocks[path.name] = block
+    return blocks
+
+
+def content_row(lang, domain, path, units, blocks):
+    """One report row for a content sheet, judged by the outputs that read it.
+    Returns (row, a description of what a published language would lack, or "")."""
+    rel = str(path.relative_to(ROOT))
+    readers = {name: b for name, b in blocks.items() if rel in b["sheets"]}
+    shown = sum(u["status"] in SHOWN for u in units)
+    draft = sum(u["status"] == "draft" for u in units)
+    if not readers:
+        missing = sum(u["status"] == "missing" for u in units)
+        return (lang, domain, len(units), shown, draft, None, missing, None), ""
+    seen, stale, missing = set(), set(), set()
+    for b in readers.values():
+        seen.update(b["seen"])
+        st = b["languages"].get(lang, {})
+        stale.update(i for i in st.get("stale", []) if domain_of(i) == domain)
+        missing.update(i for i in st.get("missing", []) if domain_of(i) == domain)
+    ids = {u["id"] for u in units}
+    orphaned = sorted(ids - seen)
+    gaps = ", ".join(f"{n} {what}" for n, what in ((len(missing), "missing"), (draft, "draft")) if n)
+    return (lang, domain, len(units), shown, draft, len(stale), len(missing), len(orphaned)), gaps
+
+
+def outdated_payloads(blocks):
+    """Outputs built from a sheet that has changed since: their German is old."""
+    out = []
+    for name, b in blocks.items():
+        changed = [rel for rel, sha in b["sheets"].items()
+                   if not (ROOT / rel).exists() or sheet_sha256(ROOT / rel) != sha]
+        if changed:
+            tool = PAYLOAD_TOOLS.get(name, f"tools/prep_exhibit_data.py --piece {name[:-5]} --steps payload")
+            out.append(f"{DATA_DIR.relative_to(ROOT)}/{name} predates {', '.join(changed)} (re-run {tool})")
+    return out
 
 
 def compile_all():
@@ -258,6 +457,7 @@ def compile_all():
     reg = read_registry()
     source = reg["source"]
     english = ui_source()
+    blocks = read_payload_blocks()
     ui = {}
     problems = []  # fatal
     rows = []
@@ -287,10 +487,10 @@ def compile_all():
                         f"{len(c['missing'])} missing, {len(c['draft'])} draft"
                     )
             else:
-                shown = sum(u["status"] in SHOWN for u in units)
-                draft = sum(u["status"] == "draft" for u in units)
-                missing = sum(u["status"] == "missing" for u in units)
-                rows.append((lang, domain, len(units), shown, draft, None, missing, None))
+                row, gaps = content_row(lang, domain, path, units, blocks)
+                rows.append(row)
+                if published and gaps:
+                    problems.append(f"{lang} is published but its {domain} is incomplete: {gaps}")
                 for u in units:
                     for issue in placeholder_issues(u["source"], u["text"]):
                         msg = f"{path}:{u['line']}: {u['id']}: {issue}"
@@ -320,7 +520,7 @@ def compile_all():
         "languages.js": module(reg, "content/i18n/languages.json", sort=False),
         "ui.js": module({"strings": ui}, "content/i18n/*/ui.md"),
     }
-    return files, problems, rows
+    return files, problems, rows, outdated_payloads(blocks)
 
 
 def print_report(rows):
@@ -329,8 +529,8 @@ def print_report(rows):
     for r in rows:
         cells = ["—" if v is None else str(v) for v in r[2:]]
         print(f"{r[0]:<5} {r[1]:<26}" + "".join(f"{c:>9}" for c in cells))
-    print("(— = judged against the source when M4/M5 merge that domain; "
-          "reviewed counts `existing` too)")
+    print("(reviewed counts `existing` too; content domains are judged by the outputs "
+          "that read them, — = no such output in this checkout)")
 
 
 def main(argv=None):
@@ -340,12 +540,14 @@ def main(argv=None):
                     help="exit 1 if the compiled files differ from what the sheets give")
     args = ap.parse_args(argv)
     try:
-        files, problems, rows = compile_all()
+        files, problems, rows, outdated = compile_all()
     except SheetError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     if args.report:
         print_report(rows)
+        for o in outdated:
+            print(f"out of date: {o}")
     for p in problems:
         print(f"error: {p}", file=sys.stderr)
     if problems:
@@ -355,8 +557,9 @@ def main(argv=None):
                  if not (OUT_DIR / n).exists() or (OUT_DIR / n).read_text(encoding="utf-8") != text]
         if stale:
             print("out of date: " + ", ".join(stale) + " (run tools/prep_exhibit_i18n.py)", file=sys.stderr)
-            return 1
-        return 0
+        for o in outdated:
+            print(f"out of date: {o}", file=sys.stderr)
+        return 1 if stale or outdated else 0
     if not args.report:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         for name, text in files.items():

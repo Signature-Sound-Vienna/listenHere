@@ -58,6 +58,8 @@ export function createStrap(
   const el = document.createElement("div");
   el.className = "vp-strap";
   const buttons = new Map();
+  // The portraits' warmed images (below), held for the strap's lifetime.
+  const decoded = [];
   for (const file of files) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -84,6 +86,12 @@ export function createStrap(
     if (portrait) {
       btn.style.setProperty("--strap-portrait", `url("${encodeURI(portrait)}")`);
       btn.classList.add("has-portrait");
+      // Decode it up front, and keep the decoded image referenced, so the first
+      // tap never paints a disc whose pixels are not ready.
+      const warm = new Image();
+      warm.src = portrait;
+      warm.decode?.().catch(() => {});
+      decoded.push(warm);
     }
     btn.setAttribute("aria-label", titleFor(file));
     btn.addEventListener("click", () => onPick(file));

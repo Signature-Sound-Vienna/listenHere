@@ -196,6 +196,26 @@
       "path": "portraits/schmid.webp",
       "placeholder": true,
       "why": "IDENTITY UNRESOLVED, so nothing is searched for. The only conductor called Kurt Schmid on Wikidata (Q692485) died in 2000, and the recording carrying this name is dated 2003, so they are probably not the same person."
+    },
+    "Yannick Nézet-Séguin": {
+      "path": "portraits/nezet-seguin.webp",
+      "artist": "Quincena Musical",
+      "attribution": true,
+      "licence": "CC BY 2.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by/2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:R%C3%B3tterdam-_Yannick_N%C3%A9zet-S%C3%A9guin40_(14874253518).jpg",
+      "photoYear": 2014,
+      "restrictions": null
+    },
+    "Tugan Sokhiev": {
+      "path": "portraits/sokhiev.webp",
+      "artist": "Philo Toutou",
+      "attribution": true,
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Tugan_Sokhiev_at_the_Philharmonie_de_Paris_2.jpg",
+      "photoYear": 2025,
+      "restrictions": null
     }
   }
 }

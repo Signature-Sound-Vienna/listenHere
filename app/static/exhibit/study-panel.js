@@ -160,9 +160,16 @@ const TABS = [
       {
         key: "uiScale",
         label: "Screen scale",
-        options: [0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1],
+        options: [0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1, 1.3333],
         hint:
-          "The whole screen scaled down as one, for a display too small for the table (an iPad showing both halves needs about 0.68). Type and touch targets shrink with it, so this is for demos, not the museum panels. 1 is the shipped size. ?uiScale=0.7.",
+          "The whole screen scaled as one. Below 1, for a display too small for the table (an iPad showing both halves needs about 0.68); type and touch targets shrink with it. 1.3333 lays a 1440×2560 portrait window out at the 1080×1920 design size, everything 4/3 larger but resampled, so soft; a display set to its native mode with OS scaling is sharper. 1 is the shipped size. ?uiScale=0.7.",
+      },
+      {
+        key: "fitDesign",
+        label: "Fit the design size",
+        options: [false, true],
+        hint:
+          "Works the screen scale out from the window (min of width/1080 and height/1920), so the layout is always the 1080×1920 design size; overrides Screen scale. Enlarge with Edge's zoom (125 %) or a device scale factor and that part is rendered sharp, the scale only does the rest. ?fitDesign=true.",
       },
       {
         key: "activeStrip",
@@ -987,7 +994,33 @@ export function mountStudyPanel(config, actions = {}) {
     if (here.has("screen")) params.set("screen", here.get("screen"));
     location.href = location.pathname + `?${params.toString()}`;
   });
-  footer.append(fit, reset, ipad, copy);
+  // THE MUSEUM PANEL PRESETS (user, 2026-12-14, on site; typing there is a
+  // pain): the staff preset upright on the portrait panel, the OS having
+  // rotated it already. 1× = unscaled, right for the panel at its native 4K and
+  // 200 % (1080×1920 CSS px); fit = the screen scaled to the 1080×1920 design
+  // size from whatever the window is (fitDesign), for any other mode. Keeping
+  // the extra space and growing only the type was tried and ruled out
+  // (2026-12-14: "too small"). The room's loudness boost survives the reset,
+  // like the screen.
+  const museum = (label, title, overrides) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "study-copy study-defaults";
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", () => {
+      const params = new URLSearchParams();
+      const preset = { ...STUDY_PRESET, stageRotation: 0, ...overrides };
+      for (const [key, value] of Object.entries(preset)) params.set(key, String(value));
+      const here = new URLSearchParams(location.search);
+      for (const key of ["screen", "boost"]) if (here.has(key)) params.set(key, here.get(key));
+      location.href = location.pathname + `?${params.toString()}`;
+    });
+    return b;
+  };
+  const panel1 = museum("Panel 1×", "Museum panel: upright, unscaled (the panel at 4K and 200 %)", {});
+  const panelFit = museum("Panel fit", "Museum panel: upright, the screen fitted to the 1080×1920 design size (fitDesign)", { fitDesign: true });
+  footer.append(fit, reset, ipad, panel1, panelFit, copy);
 
   /**
    * Measure what a visitor can actually READ, and say so.

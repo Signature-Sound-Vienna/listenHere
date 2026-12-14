@@ -86,6 +86,14 @@ const DEFAULTS = {
   // down as one final transform on #screen, like stageRotation, so a small
   // display shows the full table at the cost of smaller type and targets.
   uiScale: 1,
+  // Fit the design size (museum, 2026-12-14): when true, uiScale is worked out
+  // from the window, min(width/1080, height/1920) (swapped under a stage
+  // rotation), and again on every resize, so the layout is always the 1080×1920
+  // the halves were designed at. Whatever Edge's zoom or a device scale factor
+  // already enlarged is RENDERED sharp; the transform only does what is left.
+  // A 1440×2560 window gets 4/3; the museum panel at its native 4K and 200 %
+  // (1080×1920 CSS px) gets 1, so nothing. Overrides uiScale.
+  fitDesign: false,
   // The annotation header's buttons with the glass on (user, 2026-12-10):
   // "merged" (default) — one button, the glass glyph and "Jump to annotation",
   // that jumps and then sets the glass there; "split" — the Jump and the Mark

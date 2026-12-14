@@ -188,6 +188,27 @@ function buildScreen(root) {
     root.dataset.uiScale = "on";
     root.style.setProperty("--ui-scale", String(uiScale));
   }
+  // Fit the 1080×1920 design size (config.js fitDesign): the same --ui-scale,
+  // worked out from the window and kept current, so a change of Edge's zoom
+  // re-fits. Scale-aware code (finger-drag screenScale, marker) reads the
+  // property live; the strips re-derive on resize.
+  if (config.fitDesign) {
+    const sideways = config.stageRotation === 90 || config.stageRotation === 270;
+    const fit = () => {
+      const w = sideways ? window.innerHeight : window.innerWidth;
+      const h = sideways ? window.innerWidth : window.innerHeight;
+      const k = Math.min(w / 1080, h / 1920);
+      if (Math.abs(k - 1) < 0.005 || !(k > 0.3 && k <= 2)) {
+        delete root.dataset.uiScale;
+        root.style.removeProperty("--ui-scale");
+      } else {
+        root.dataset.uiScale = "on";
+        root.style.setProperty("--ui-scale", k.toFixed(4));
+      }
+    };
+    fit();
+    window.addEventListener("resize", fit);
+  }
   // The desktop-debug stage rotation (config.js). Only the two values the CSS
   // knows how to place are honoured — a typo'd angle silently painting the
   // screen off-viewport would be a miserable thing to debug on a rotated laptop.

@@ -15,6 +15,8 @@
 * A year with nothing to play no longer pins its collection line over the scrolling card (2021); the foot stays pinned when it holds the Listen button.
 * With the glass on, the annotation header shows one button, the glass glyph and "Jump to annotation", that jumps and sets the glass; `?annButtons=split` (study panel, Misc tab) brings back Jump and Mark side by side.
 * Strap portraits sit on their own layer and are decoded on load, so a medallion no longer blanks briefly when first tapped.
+* `?fitDesign=true` (opt-in, study panel Layout tab): the screen scale worked out from the window, and again on resize, so the layout is always the 1080×1920 design size; it overrides `?uiScale`, which now also offers 1.3333.
+* The study panel's "Panel 1×" and "Panel fit" buttons: the staff preset upright for the museum's portrait panel, unscaled or fitted.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
 
 ### 0.140.0 -- The exhibit's German content

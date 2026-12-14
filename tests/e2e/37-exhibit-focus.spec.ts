@@ -762,6 +762,36 @@ test.describe('37. Playhead-driven focus', () => {
     expect(await washOf(page, 0)).toBe(first.annId);
   });
 
+  // 37.37 ?ringAfterMs (user, 2026-12-14, in the museum): the ring waits
+  // until the text has been up that long, even where the warning window
+  // would open sooner, and a pin's expiry moves out so the ring still runs.
+  // 2400 + 5000: the expiry becomes 9000 ms, its warning window 4500 ms, so
+  // without the wait the ring would show from 4500 ms; with it, from 5000.
+  test('37.37 ringAfterMs: the ring waits for the minimum, and the pin outlives it', async ({ page }) => {
+    await boot(page, 'focus=playhead&pinExpiry=2400&ringAfterMs=5000');
+    const { spans } = await spansOnActive(page, 'adults');
+    const [first, other] = twoAnnotations(spans);
+    await seek(page, (first.start + first.end) / 2);
+    await page.click(`.vp[data-viewport="0"] .ann-chip[data-ann="${other.annId}"]`);
+    expect(await shownOf(page, 0)).toBe(other.annId);
+    const ring = page.locator('.vp[data-viewport="0"] .pin-expiry');
+
+    await advanceClock(page, 2600); // past the plain 2400 ms expiry
+    await page.waitForTimeout(400); // two ticks
+    expect(await shownOf(page, 0), 'the pin outlives its plain expiry').toBe(other.annId);
+    await expect(ring).not.toHaveClass(/is-live/);
+
+    await advanceClock(page, 2000); // 4600: inside the warning window, before the wait
+    await page.waitForTimeout(400);
+    await expect(ring).not.toHaveClass(/is-live/);
+
+    await advanceClock(page, 600); // 5200: the wait is over
+    await expect(ring).toHaveClass(/is-live/);
+
+    await advanceClock(page, 4000); // 9200: past the moved expiry
+    await expect.poll(async () => shownOf(page, 0), { timeout: 5000 }).toBe(first.annId);
+  });
+
   // 37.18 ?detailFade with the edge rules (ruled 2026-08-25): playback-
   // triggered text is MORTAL, but never while it is RELEVANT — parked inside
   // the shown annotation's span, the deadline defers to the region exit,

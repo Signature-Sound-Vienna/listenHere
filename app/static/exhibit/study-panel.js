@@ -622,6 +622,13 @@ const TABS = [
           "Playback-summoned commentary fades after its reading window instead of lingering forever; auto estimates the window per text. Relevant text never expires, and the ring warns before the end.",
       },
       {
+        key: "ringAfterMs",
+        label: "Keep reading: wait (ms)",
+        options: [0, 5000, 8000, 10000, 15000],
+        hint:
+          "For a tapped annotation, the “Keep reading…” ring never shows before the text has been up this long, and the text stays long enough for the ring to run 4 s. Text that playback brought up is unchanged: its ring counts down to the next annotation. 0 is as shipped. ?ringAfterMs=8000.",
+      },
+      {
         key: "detailTitle",
         label: "Detail title",
         options: ["auto", "on", "off"],

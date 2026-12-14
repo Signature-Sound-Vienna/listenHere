@@ -2478,25 +2478,31 @@ async function boot() {
     cancelPinExpiry(vp);
     if (config.pinExpiry === "off" || !vp.focusPinned || !vp.shownId) return;
     const ann = vp.currentAnnotations?.find((a) => a.id === vp.shownId);
-    const ms =
+    let ms =
       config.pinExpiry === "auto"
         ? readingTimeMs(ann, store.get(vp.index), vp.language)
         : Number(config.pinExpiry);
     if (!Number.isFinite(ms) || ms <= 0) return;
+    // ?ringAfterMs: no ring before the reader has had that long; the expiry
+    // moves out so the ring that follows still runs at least 4 s.
+    const ringAfter = Number(config.ringAfterMs) || 0;
+    if (ringAfter > 0) ms = Math.max(ms, ringAfter + 4000);
+    const armedAt = readingNow();
     vp.pinTotalMs = ms;
     // Reading-clock time (ruled 2026-08-25): a pin's clock freezes with the
     // pause button too — it is the same reader's clock as the fade window.
-    vp.pinDeadline = readingNow() + ms;
+    vp.pinDeadline = armedAt + ms;
     vp.ringRearm = () => armPinExpiry(vp);
     const warnAt = Math.min(12000, ms / 2);
     const tick = () => {
-      const left = vp.pinDeadline - readingNow();
+      const now = readingNow();
+      const left = vp.pinDeadline - now;
       if (left <= 0) {
         expirePin(vp);
         return;
       }
       if (!vp.expiryEl) return;
-      vp.expiryEl.classList.toggle("is-live", left <= warnAt);
+      vp.expiryEl.classList.toggle("is-live", left <= warnAt && now - armedAt >= ringAfter);
       vp.expiryEl.style.setProperty("--pin-frac", String(Math.max(0, Math.min(1, left / warnAt))));
     };
     vp.pinTicker = setInterval(tick, 200);
@@ -2717,6 +2723,8 @@ async function boot() {
       return;
     }
     if (!vp.expiryEl) return;
+    // ?ringAfterMs does NOT apply here (user, 2026-12-14): a playback-shown
+    // text's ring keeps counting down to the next annotation's start.
     vp.expiryEl.classList.toggle("is-live", left <= warnAt);
     vp.expiryEl.style.setProperty("--pin-frac", String(Math.max(0, Math.min(1, left / warnAt))));
   };

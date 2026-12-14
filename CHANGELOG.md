@@ -18,6 +18,8 @@
 * `?fitDesign=true` (opt-in, study panel Layout tab): the screen scale worked out from the window, and again on resize, so the layout is always the 1080×1920 design size; it overrides `?uiScale`, which now also offers 1.3333.
 * The study panel's "Panel 1×" and "Panel fit" buttons: the staff preset upright for the museum's portrait panel, unscaled or fitted.
 * `?chipTap=jump` (opt-in, study panel Misc tab): an annotation chip shows its text, jumps playback to the annotation's start, and sets the glass there; tapping it again jumps back to the start instead of closing the side panel. The header's Jump and Mark buttons are hidden.
+* `?ringAfterMs` (opt-in, study panel Misc tab; 0 by default): for a tapped annotation, the "Keep reading…" ring never shows before the text has been up that long, and its expiry moves out so the ring still runs 4 s. Text that playback brought up keeps its ring, counting down to the next annotation.
+* Testing: new 37.36 and 37.37; spec 37: 37 passed in each browser.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
 
 ### 0.140.0 -- The exhibit's German content

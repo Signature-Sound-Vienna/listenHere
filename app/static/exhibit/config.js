@@ -420,6 +420,14 @@ const DEFAULTS = {
   // full time. Expiry unfocuses AND re-derives the wash immediately — a
   // timeout is not a dismissal, so the table comes back to life at once.
   pinExpiry: "off",
+  // The "Keep reading…" ring's minimum wait, in reading-clock ms (user,
+  // 2026-12-14, in the museum: on short annotations it came up before the
+  // text could be read). 0 (default) = as shipped. Above 0, for a TAPPED text
+  // (a pin) the ring never shows before it has been up this long, and the
+  // pin's expiry moves out so at least 4 s of ring follow. A playback-shown
+  // text is not affected: its ring still counts down to the next annotation's
+  // start (user, same day).
+  ringAfterMs: 0,
   // Playback-triggered text fades out (feedback round, 2026-08-25): "off"
   // (the default — the detail is sticky and follows entries instantly),
   // "auto" (each shown text lives for its reading time, the pinExpiry

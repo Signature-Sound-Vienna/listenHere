@@ -820,4 +820,31 @@ test.describe('34. The conductor portraits', () => {
     expect(q.background).toBe('none');
     expect(q.text).toBe('?');
   });
+
+  // 34.22 ?boost (museum, 2026-12-14: the room too quiet at full system volume).
+  // Off by default: the players' chain ends on the speakers exactly as before.
+  // ?boost=6 ends it on a +6 dB gain in front of a limiter instead. The sound of
+  // the limiter was measured by hand (audio.js buildBoost); this pins the wiring.
+  test('34.22 ?boost puts a gain and a limiter in front of the speakers; default leaves the chain alone', async ({
+    page,
+  }) => {
+    const wiring = async () =>
+      page.evaluate(async () => {
+        const T = (window as any)._exhibitTest;
+        await T.transport.select(T.exhibit.order[0], undefined, /* play */ false);
+        const out = T.transport._out;
+        return {
+          direct: out === T.transport._ctx.destination,
+          gain: out instanceof GainNode ? out.gain.value : null,
+        };
+      });
+
+    await boot(page);
+    expect(await wiring()).toEqual({ direct: true, gain: null });
+
+    await boot(page, 'boost=6&debug=1');
+    const boosted = await wiring();
+    expect(boosted.direct).toBe(false);
+    expect(boosted.gain).toBeCloseTo(Math.pow(10, 6 / 20), 4);
+  });
 });

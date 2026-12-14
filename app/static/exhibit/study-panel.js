@@ -728,6 +728,13 @@ const TABS = [
           "Shows “Loading…” only after a genuine wait this long, so warm switches never flash it for two frames.",
       },
       {
+        key: "boost",
+        label: "Loudness boost (dB)",
+        options: [0, 3, 6, 9, 12, 15, 18, 21, 24],
+        hint:
+          "A temporary stop-gap while the cause of the museum room's quietness is found. For a room the speakers cannot fill at full system volume: raises quiet passages through a limiter and a soft clipper, so nothing clips; loud passages are compressed. Past 18 the gain mostly squeezes the quiet passages up to the loud ones. 0 is the untouched sound.",
+      },
+      {
         key: "debug",
         label: "Debug logging",
         options: [false, true],

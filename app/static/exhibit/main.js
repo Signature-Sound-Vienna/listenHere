@@ -1537,6 +1537,7 @@ async function boot() {
     // that switching recording should preserve one.
     project: (time, from, to) => projectPlayhead(time, from, [to])[to],
     playerCache: config.playerCache,
+    boostDb: config.boost,
     debug: config.debug,
   });
   window._exhibitTest.transport = transport;

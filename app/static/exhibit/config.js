@@ -653,6 +653,14 @@ const DEFAULTS = {
   // seamless switches reads as a glitch (user, 2026-08-26); with a grace it
   // appears only when there is a genuine wait to explain.
   loadingGrace: 0,
+  // Loudness boost in dB (museum, 2026-12-14: Windows and Edge at maximum and
+  // the room still too quiet). 0 = off, the shipped sound, untouched; above 0 a
+  // gain, a limiter, and a soft clipper end the chain (audio.js `buildBoost`): quiet
+  // passages come up by about this + 2 dB, peaks hold under 0 dBFS, and the
+  // loud passages are compressed to make room. Pick the value by ear in the room.
+  // A TEMPORARY STOP-GAP (user, 2026-12-14) while the cause of the quietness is
+  // found; remove it once the room's sound is fixed at its source.
+  boost: 0,
   // --- alpha-tester feedback, 2026-09-10 ---
   // How loudly the AUDIBLE strip says so ("quite subtle"). A/B variants; the
   // shipped look stays the default:

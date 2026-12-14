@@ -54,16 +54,19 @@ export class Transport {
    *        in rather than imported so the transport has no opinion about how the
    *        projection is done — main.js owns the align-core wiring.
    * @param {number} [opts.playerCache]  built players kept alive (LRU)
+   * @param {number} [opts.boostDb]  loudness boost in dB; 0 = none (see buildBoost)
    * @param {boolean} [opts.debug]
    */
-  constructor({ audio, durations, project, playerCache = PLAYER_CACHE, debug = false }) {
+  constructor({ audio, durations, project, playerCache = PLAYER_CACHE, boostDb = 0, debug = false }) {
     this._audio = audio;
     this._durations = durations;
     this._project = project;
     this._cacheSize = Math.max(1, playerCache);
     this._debug = debug;
+    this._boostDb = Number.isFinite(boostDb) && boostDb > 0 ? boostDb : 0;
 
     this._ctx = null;
+    this._out = null; // where every player's chain ends: the boost's input, or the destination
     this._players = new Map(); // file -> player, in LRU order (oldest first)
     this._pending = new Map(); // file -> in-flight build promise
     this._bytes = new Map(); // file -> {buf, type} warmed by preloadAll, consumed by _build
@@ -360,6 +363,7 @@ export class Transport {
       // and will need the context primed by the last real visitor interaction —
       // worth knowing now rather than discovering on the museum floor.
       this._ctx = new AudioContext();
+      this._out = this._boostDb > 0 ? buildBoost(this._ctx, this._boostDb) : this._ctx.destination;
     }
     if (this._ctx.state === "suspended") this._ctx.resume();
     return this._ctx;
@@ -403,6 +407,7 @@ export class Transport {
       const { buf, type } = warm;
       const player = buildWindowedPlayer(new Blob([buf], { type }), buf, {
         audioContext: this._context(),
+        destination: this._out,
         duration: this._durations[file],
         label: file,
       });
@@ -489,6 +494,67 @@ function setLevel(player, ctx, level, fadeMs = 0) {
 }
 
 /**
+ * The loudness boost (`?boost=<dB>`, museum 2026-12-14: Windows and Edge at
+ * maximum and the room still too quiet): a gain of `boostDb`, a compressor set
+ * as a limiter, and a soft clipper, so quiet passages come up and nothing clips.
+ * Built once per context; every player's chain ends on its input.
+ *
+ * WHY THE SOFT CLIPPER: the compressor alone is no brickwall. On a sine it held
+ * the peak under −0.7 dBFS, but on the real recordings its transients got through
+ * at +1 dBFS (+12) to +4.5 dBFS (+30), which the destination hard-clips. The
+ * clipper is linear to −3 dBFS and bends the rest under 0 dBFS (a tanh knee, 4×
+ * oversampled); it is fed at half scale, so overshoots up to +6 dBFS land on
+ * the curve rather than off its end.
+ *
+ * MEASURED 2026-12-14 (Chromium, OfflineAudioContext, the first two minutes of
+ * vpo-2022 and vpo-1951-1954; 400 ms RMS blocks, median / 10th percentile):
+ *       untouched  typical −33 dBFS, quiet −41, peaks −3 to −4: the files are quiet
+ *       +18        typical −13, quiet −21; peak −0.1; 1 % of samples in the knee
+ *       +24        typical −10, quiet −15; peak −0.05; 2–3 % in the knee
+ *       +30        typical −9,  quiet −11; peak −0.03; 4–6 % in the knee
+ * So the loudness runs out past +18: +12 dB more buys ~4 dB, by squeezing the
+ * quiet passages up to the loud ones (and a 1950s recording's hiss with them).
+ *
+ * @param {AudioContext} ctx
+ * @param {number} boostDb
+ * @returns {AudioNode} the chain's input
+ */
+function buildBoost(ctx, boostDb) {
+  const gain = ctx.createGain();
+  gain.gain.value = Math.pow(10, boostDb / 20);
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -6;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  const half = ctx.createGain();
+  half.gain.value = 0.5;
+  const clipper = ctx.createWaveShaper();
+  clipper.curve = softClipCurve();
+  clipper.oversample = "4x";
+  gain.connect(limiter).connect(half).connect(clipper).connect(ctx.destination);
+  return gain;
+}
+
+/**
+ * The soft clipper's curve, over an input of −2…2 (the signal arrives at half
+ * scale): unity to 0.7 (−3 dBFS), then a tanh knee that never reaches 0.995.
+ */
+function softClipCurve() {
+  const n = 8193;
+  const knee = 0.7;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 4 - 2;
+    const a = Math.abs(x);
+    const y = a <= knee ? a : knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee));
+    curve[i] = Math.sign(x) * Math.min(y, 0.995);
+  }
+  return curve;
+}
+
+/**
  * Build a `WindowedAudioPlayer` for one already-fetched recording.
  *
  * COPIED from `engine/normalization.js`'s `maybeBuildWindowedPlayer` — see
@@ -500,9 +566,9 @@ function setLevel(player, ctx, level, fadeMs = 0) {
  *
  * @param {Blob} blob
  * @param {ArrayBuffer} bytes  the same audio, for the frame-index scan
- * @param {{audioContext: AudioContext, duration: number, label: string}} opts
+ * @param {{audioContext: AudioContext, destination?: AudioNode, duration: number, label: string}} opts
  */
-export function buildWindowedPlayer(blob, bytes, { audioContext, duration, label }) {
+export function buildWindowedPlayer(blob, bytes, { audioContext, destination, duration, label }) {
   const index = analyzeAudio(bytes);
   if (!index) {
     // Not the expected path: the prep script writes VBR MP3, which is exactly the
@@ -512,11 +578,12 @@ export function buildWindowedPlayer(blob, bytes, { audioContext, duration, label
     // accuracy silently changes tier at this point.
     console.warn(
       `exhibit: ${label} needs no accurate-seek index; using an <audio> element, ` +
-        "so seeks are only as good as the container allows",
+        "so seeks are only as good as the container allows" +
+        (destination && destination !== audioContext.destination ? ", and ?boost does not reach it" : ""),
     );
     return new ElementPlayer(blob, duration);
   }
-  const player = new WindowedAudioPlayer(blob, index, { audioContext, duration });
+  const player = new WindowedAudioPlayer(blob, index, { audioContext, destination, duration });
   // Calibrate in the background, exactly as listen.js does: until it lands (tens
   // of ms) seeks use the duration-difference heuristic, and awaiting it here would
   // add that latency to the visitor's first tap for no visible benefit.

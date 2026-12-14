@@ -59,6 +59,7 @@ export class WindowedAudioPlayer extends Emitter {
    * @param {object} opts
    * @param {AudioContext} opts.audioContext shared context
    * @param {number} opts.duration    alignment duration (peaks timeline); defaults to index.duration
+   * @param {AudioNode} [opts.destination] where the chain ends; defaults to the context's destination
    */
   constructor(blob, index, opts = {}) {
     super();
@@ -79,10 +80,11 @@ export class WindowedAudioPlayer extends Emitter {
 
     // Gain chain: source -> appGain (normalization, exposed via getGainNode) ->
     // volGain (WS volume/mute) -> destination. Mirrors the app's two-stage gain.
+    // A caller may end the chain on its own node instead (the exhibit's ?boost).
     this._appGain = this._ctx.createGain();
     this._volGain = this._ctx.createGain();
     this._appGain.connect(this._volGain);
-    this._volGain.connect(this._ctx.destination);
+    this._volGain.connect(opts.destination || this._ctx.destination);
 
     // Transport state.
     this.paused = true;

@@ -15,6 +15,7 @@
 * A year with nothing to play no longer pins its collection line over the scrolling card (2021); the foot stays pinned when it holds the Listen button.
 * With the glass on, the annotation header shows one button, the glass glyph and "Jump to annotation", that jumps and sets the glass; `?annButtons=split` (study panel, Misc tab) brings back Jump and Mark side by side.
 * Strap portraits sit on their own layer and are decoded on load, so a medallion no longer blanks briefly when first tapped.
+* `?boost=<dB>` (opt-in, study panel; 0 by default), a TEMPORARY STOP-GAP while the cause of the museum room's quiet sound is found: a gain and a limiter at the end of the exhibit's audio chain, for a room the speakers cannot fill at full system volume. A limiter and a soft clipper keep peaks under 0 dBFS; past +18 the extra gain mostly squeezes quiet passages up to loud ones.
 * `?fitDesign=true` (opt-in, study panel Layout tab): the screen scale worked out from the window, and again on resize, so the layout is always the 1080×1920 design size; it overrides `?uiScale`, which now also offers 1.3333.
 * The study panel's "Panel 1×" and "Panel fit" buttons: the staff preset upright for the museum's portrait panel, unscaled or fitted.
 * `?chipTap=jump` (opt-in, study panel Misc tab): an annotation chip shows its text, jumps playback to the annotation's start, and sets the glass there; tapping it again jumps back to the start instead of closing the side panel. The header's Jump and Mark buttons are hidden.

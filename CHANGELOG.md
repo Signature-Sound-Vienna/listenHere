@@ -20,6 +20,7 @@
 * The study panel's "Panel 1×" and "Panel fit" buttons: the staff preset upright for the museum's portrait panel, unscaled or fitted.
 * `?chipTap=jump` (opt-in, study panel Misc tab): an annotation chip shows its text, jumps playback to the annotation's start, and sets the glass there; tapping it again jumps back to the start instead of closing the side panel. The header's Jump and Mark buttons are hidden.
 * `?ringAfterMs` (opt-in, study panel Misc tab; 0 by default): for a tapped annotation, the "Keep reading…" ring never shows before the text has been up that long, and its expiry moves out so the ring still runs 4 s. Text that playback brought up keeps its ring, counting down to the next annotation.
+* `?timelineRuns=repeat` (opt-in, study panel Layout tab): the year timeline draws no band over a conductor's run of several years (Boskovsky 1955–79, Maazel 1980–86); every year shows its conductor's own medallion and name.
 * Testing: new 37.36 and 37.37; spec 37: 37 passed in each browser.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
 

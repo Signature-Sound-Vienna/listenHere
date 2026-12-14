@@ -81,6 +81,12 @@ const DEFAULTS = {
   // 250 px, so the strips, the strap's arrows, and the glass's hook always fit
   // below it. Below 386 (shipped) the zone's tab row also compacts to 36 px.
   zoneHeight: 386,
+  // The year timeline's multi-year runs (?explorers=zone): "band" (default) —
+  // one band over the run's columns, its label pinned while the decades slide
+  // (Boskovsky 1955–79, Maazel 1980–86); "repeat" (user, 2026-12-14, in the
+  // museum) — no bands, every year's column carries its conductor's own
+  // medallion and name, as a single year already does.
+  timelineRuns: "band",
   // A uniform scale for the whole screen (user, 2026-12-10, the iPad demo):
   // 1 is the shipped size. Below 1 the screen is laid out larger and scaled
   // down as one final transform on #screen, like stageRotation, so a small

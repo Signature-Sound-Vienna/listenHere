@@ -104,8 +104,13 @@ function runsOf(concerts) {
  * @param {string} opts.language
  * @param {import("./concerts.js").Dyk|null} [opts.dyk]
  * @param {(path: string) => string} opts.portraitUrl
+ * @param {"band"|"repeat"} [opts.runs]  "band" (default): a run of 2+ years is
+ *   one band over its columns, its label pinned while the pages slide;
+ *   "repeat" (user, 2026-12-14, in the museum): no bands, every year's column
+ *   carries its conductor's own medallion and name, as a single year does.
  */
-export function createTimeline({ concerts, language, dyk = null, portraitUrl }) {
+export function createTimeline({ concerts, language, dyk = null, portraitUrl, runs: runStyle = "band" }) {
+  const repeat = runStyle === "repeat";
   const pages = pagesOf(concerts);
   const runs = runsOf(concerts);
   const runOfYear = new Map();
@@ -188,8 +193,9 @@ export function createTimeline({ concerts, language, dyk = null, portraitUrl }) 
       b.appendChild(num);
       const run = runOfYear.get(year);
       // The column carries its own face only when its conductor's run is this
-      // one year; a longer run is drawn once, as a band over its columns.
-      if (run && run.from === run.to) {
+      // one year; a longer run is drawn once, as a band over its columns —
+      // unless ?timelineRuns=repeat, where every column carries its own.
+      if (run && (repeat || run.from === run.to)) {
         const who = document.createElement("span");
         who.className = "tl-who";
         const name = document.createElement("span");
@@ -227,7 +233,7 @@ export function createTimeline({ concerts, language, dyk = null, portraitUrl }) 
   const wOf = (year) => 1 / pages[pageOfYear.get(year)].years.length;
   const bands = [];
   for (const r of runs) {
-    if (r.from === r.to) continue;
+    if (r.from === r.to || repeat) continue;
     const left = xOf(r.from);
     const right = xOf(r.to) + wOf(r.to);
     const band = document.createElement("div");

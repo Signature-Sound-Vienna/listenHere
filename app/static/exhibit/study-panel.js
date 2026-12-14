@@ -158,6 +158,13 @@ const TABS = [
           "The explorer zone's height as a ceiling: it gives up height (down to 250 px) so the strips and the glass's hook fit below it. Below 386 (shipped) the Explore tabs compact to 36 px, and a short zone sets the conductor roster one column wider.",
       },
       {
+        key: "timelineRuns",
+        label: "Year timeline runs",
+        options: ["band", "repeat"],
+        hint:
+          "A conductor's run of several years on the year timeline. band (default): one band over the run's years, its name pinned while the decades slide. repeat: no bands; every year shows its conductor's own medallion and name, as a single year does. ?timelineRuns=repeat.",
+      },
+      {
         key: "uiScale",
         label: "Screen scale",
         options: [0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1, 1.3333],

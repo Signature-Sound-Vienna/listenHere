@@ -65,7 +65,7 @@ import { createTimeline } from "./timeline.js";
 export function createYearsView({
   viewport, language, concerts, piece, portraitUrl, onListen, onExplore = null,
   initialYear = null, dyk = null, audienceStore = null, dykImages = true, dykFont = "print", dykSkin = "pad", dykWidth = 94, dykTilt = 1.3,
-  layout = "overlay", onPick = null,
+  layout = "overlay", onPick = null, timelineRuns = "band",
 }) {
   const shell = createExplorerShell({ view: "years", viewport, layout });
   const { el, chooserEl, cardEl } = shell;
@@ -94,7 +94,7 @@ export function createYearsView({
 
   // The split layout's chooser is the paging decade timeline (step D, 0.134.0);
   // the overlay keeps its grid, the A/B baseline. Both answer onPick and paint.
-  const timeline = layout === "split" ? createTimeline({ concerts, language, dyk, portraitUrl }) : null;
+  const timeline = layout === "split" ? createTimeline({ concerts, language, dyk, portraitUrl, runs: timelineRuns }) : null;
   const grid = timeline ?? buildGrid(concerts, language, dyk);
   const detail = document.createElement("section");
   detail.className = "yv-detail";

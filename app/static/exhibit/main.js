@@ -959,6 +959,9 @@ function buildView(name, m, vp, concerts, dyk, opening) {
     // reader's tap in the chooser is what opens the card beside the strips.
     layout: ZONE ? "split" : "overlay",
     onPick: ZONE ? () => showCard(vp, name) : null,
+    // ?timelineRuns (config.js): a multi-year run as one band, or its
+    // medallion repeated in every year's column.
+    timelineRuns: config.timelineRuns,
   };
   const at = openingFor(name, opening);
   const handle =

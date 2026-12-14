@@ -645,6 +645,13 @@ const TABS = [
           "What a tap on a NON-active waveform means: aligned switches recording and carries the musical moment across, ignoring the tap's x-position; direct takes the tap literally on both axes and moves the aligned switch onto the strap of medallion buttons.",
       },
       {
+        key: "chipTap",
+        label: "Annotation chip tap",
+        options: ["panel", "jump"],
+        hint:
+          "panel (default): a chip shows its text; tapping it again closes the side panel. jump: a chip shows its text, jumps playback to the annotation's start and sets the glass there; tapping it again jumps to the start again, and the header's Jump to annotation button goes. ?chipTap=jump.",
+      },
+      {
         key: "annButtons",
         label: "Annotation buttons",
         options: ["merged", "split"],

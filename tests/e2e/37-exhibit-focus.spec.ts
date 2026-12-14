@@ -1861,4 +1861,55 @@ test.describe('37. Museum feedback — answers behind a card', () => {
     expect(placed.ix, 'the jump set the glass').not.toBeNull();
     expect(placed.homeFile).toBe(pick!.file);
   });
+
+  // 37.36 ?chipTap=jump (user, 2026-12-14, in the museum): a chip tap shows its
+  // text AND jumps playback to the annotation's start and sets the glass there;
+  // tapping the same chip again jumps to the start again instead of closing the
+  // side panel. The header's Jump (and Mark) buttons go, the chip being both.
+  test('37.36 chipTap=jump: a chip jumps and marks, a second tap jumps back, the panel stays', async ({ page }) => {
+    await boot(page, 'debug=1&marker=glass&focus=playhead&sideSlot=annotations&chipTap=jump');
+    const pick = await page.evaluate(() => {
+      const T = (window as any)._exhibitTest;
+      const ref = T.transport.activeFile as string;
+      const earliest = (ann: any, f: string) => {
+        const tg = (ann.targets || []).find((t: any) => t.file === f);
+        if (!tg) return null;
+        let s: number | null = null;
+        for (const r of ann.regions || []) {
+          const sp = tg.regionTimes?.[r.id];
+          if (sp && sp.end > sp.start && (s == null || sp.start < s)) s = sp.start;
+        }
+        return s;
+      };
+      const anns = T.exhibit.byAudience['adults'] || [];
+      const ann = anns.find((a: any) => earliest(a, ref) != null);
+      return ann ? { id: ann.id, file: ref, start: earliest(ann, ref) as number } : null;
+    });
+    expect(pick, 'an adults annotation targets the reference').toBeTruthy();
+    const now = () =>
+      page.evaluate(() => {
+        const tr = (window as any)._exhibitTest.transport;
+        return typeof tr.time === 'function' ? tr.time() : tr.time;
+      });
+    const vp0 = page.locator('.vp[data-viewport="0"]');
+    const chip = vp0.locator(`.ann-chip[data-ann="${pick!.id}"]`);
+
+    await chip.click();
+    await expect.poll(now, { message: 'the tap jumped to the start' }).toBeGreaterThan(pick!.start - 0.5);
+    expect(await now()).toBeLessThan(pick!.start + 1.5);
+    await expect(vp0).toHaveAttribute('data-side-open', '1');
+    const placed = await page.evaluate(() => (window as any)._exhibitTest.marker(0));
+    expect(placed.ix, 'the tap set the glass').not.toBeNull();
+    expect(placed.homeFile).toBe(pick!.file);
+    await expect(vp0.locator('.ann-jump')).toBeHidden();
+    await expect(vp0.locator('.ann-mark')).toBeHidden();
+
+    // Move away, then tap the same chip: back to the start, the panel still open.
+    await seek(page, pick!.start + 20);
+    await expect.poll(now).toBeGreaterThan(pick!.start + 10);
+    await chip.click();
+    await expect.poll(now, { message: 'the second tap jumped back' }).toBeLessThan(pick!.start + 1.5);
+    expect(await now()).toBeGreaterThan(pick!.start - 0.5);
+    await expect(vp0).toHaveAttribute('data-side-open', '1');
+  });
 });

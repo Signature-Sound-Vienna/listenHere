@@ -99,6 +99,13 @@ const DEFAULTS = {
   // that jumps and then sets the glass there; "split" — the Jump and the Mark
   // buttons side by side, as before.
   annButtons: "merged",
+  // What a tap on an annotation chip does (user, 2026-12-14, in the museum):
+  // "panel" (default) — shows the text, a second tap closes the side panel, as
+  // shipped; "jump" — shows the text AND jumps playback to the annotation's
+  // start and sets the glass there (the merged header button's two steps); a
+  // second tap jumps to the start again instead of closing. The header's Jump
+  // (and Mark) buttons go, since the chip does both.
+  chipTap: "panel",
   stripLabel: "halo",
   stripLabelSize: 13,
   middleBandHeight: 96, // conductor, year, portrait — and NO UI labels (plan §6.3)

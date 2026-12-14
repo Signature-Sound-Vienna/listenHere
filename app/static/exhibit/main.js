@@ -2078,6 +2078,22 @@ async function boot() {
     vp.bareSwitch = (file) =>
       vp.markerIx != null ? markerSnapSwitch(vp, file) : turns.request(vp.roomId, file, undefined);
 
+    // The header's Jump and Mark, as functions, so ?chipTap=jump can do from
+    // the chip exactly what the merged button does from the header.
+    const jumpToAnn = (annId) => {
+      const spot = jumpTarget(
+        vp.currentAnnotations?.find((a) => a.id === annId),
+        vp,
+      );
+      if (spot) turns.jump(vp.roomId, spot.file, spot.time);
+    };
+    const markAnn = (annId) => {
+      if (!vp.marker) return;
+      const ann = vp.currentAnnotations?.find((a) => a.id === annId);
+      const spot = jumpTarget(ann, vp);
+      if (spot) placeMarker(vp, spot.file, spot.time, { fromAnnotation: true, ann });
+    };
+    const CHIP_JUMPS = config.chipTap === "jump";
     vp.annList = createAnnotationList({
       viewport: vp.index,
       language: vp.language,
@@ -2092,33 +2108,24 @@ async function boot() {
       // recording switch (turns.jump), plays if paused, and lands as this
       // reader's own seek for the fade machinery, whose relevance hold then
       // protects the very text they jumped from.
-      showJump: config.detailJump !== "off",
-      onJumpTap: (annId) => {
-        const spot = jumpTarget(
-          vp.currentAnnotations?.find((a) => a.id === annId),
-          vp,
-        );
-        if (spot) turns.jump(vp.roomId, spot.file, spot.time);
-      },
+      // Under ?chipTap=jump the chip IS the jump (user, 2026-12-14): no header
+      // Jump button, and no Mark either, since the chip sets the glass too.
+      showJump: config.detailJump !== "off" && !CHIP_JUMPS,
+      onJumpTap: jumpToAnn,
       // The MARK button lands this reader's marker on the annotation's first
       // region — the same target the jump uses, so the two buttons agree about
       // where the annotation "starts". Only offered when there is a marker to
       // place. It goes through placeMarker, so the audio follows exactly as it
       // does for a drag or a tap-placement: a placed glass plays there, by
       // ruling, and a marker that arrived silently would be the odd one out.
-      showMark: config.marker === "glass",
+      showMark: config.marker === "glass" && !CHIP_JUMPS,
       // ?annButtons: one button that jumps and marks (merged, the default since
       // 2026-12-10, user), or the two side by side as before (split).
       mergeMark: config.annButtons !== "split",
       // ?reveal=peel: flagged annotations' per-recording answers lie under a
       // peel-off card (annotation-list.js, peel.js).
       reveal: config.reveal === "peel",
-      onMarkTap: (annId) => {
-        if (!vp.marker) return;
-        const ann = vp.currentAnnotations?.find((a) => a.id === annId);
-        const spot = jumpTarget(ann, vp);
-        if (spot) placeMarker(vp, spot.file, spot.time, { fromAnnotation: true, ann });
-      },
+      onMarkTap: markAnn,
       // What a chip tap MEANS depends on the layout, so the machine lives
       // here, not in the component. Below the strips (default): a plain focus
       // toggle, as shipped. With the side panel: the chip is a pure PANEL
@@ -2145,6 +2152,20 @@ async function boot() {
         // Under ?focus=playhead a tap also PINS: the visitor's choice outranks
         // the wash until the machine's unfocus (below: the toggle-off; side:
         // the ×) releases it. In manual mode the flag is set but never read.
+        if (CHIP_JUMPS) {
+          // ?chipTap=jump (user, 2026-12-14, in the museum): a chip tap SHOWS
+          // its annotation, never toggles it off, and jumps + marks like the
+          // merged header button; a second tap jumps back to the start again.
+          // The side panel's × (below the strips: another chip) is the way out.
+          vp.shownId = annId;
+          vp.focusPinned = true;
+          if (vp.sideSlotEl) setPanelOpen(vp, true);
+          renderAnnotations(vp, store);
+          jumpToAnn(annId);
+          markAnn(annId);
+          armPinExpiry(vp);
+          return;
+        }
         if (!vp.sideSlotEl) {
           const off = vp.shownId === annId;
           vp.shownId = off ? null : annId;

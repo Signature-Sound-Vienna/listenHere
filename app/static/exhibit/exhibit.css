@@ -4554,6 +4554,33 @@ button.cv-year.is-acknowledged::before { border-radius: 9px; }
   --tour-cue: #f07f1a;
   --tour-cue-halo: rgba(255, 252, 245, 0.9);
 }
+/* ?tourCard=light — THE LANDING PAGE'S LOOK (user, 2026-12-15: the popups
+ * "disappear a little"). The same values as landing.css's --lp-*, for every
+ * theme. Set on the card alone: the loop and the mask's ring stay as they are. */
+#screen[data-tour-card="light"] .tour-card {
+  --tour-bg: #fcfbf7;
+  --tour-text: #0f1f4a;
+  --tour-soft: #b8913f;
+  --tour-border: #e0c27a;
+  --tour-accent: #0f1f4a;
+  --tour-on-accent: #fff6e0;
+  padding: 16px 18px 14px;
+  border-width: 2px;
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px rgba(15, 31, 74, 0.35), 0 14px 38px rgba(0, 0, 0, 0.55);
+}
+#screen[data-tour-card="light"] .tour-card.is-below::before { top: -9px; }
+#screen[data-tour-card="light"] .tour-card.is-above::before { bottom: -9px; }
+#screen[data-tour-card="light"] .tour-title { font-size: 1.3em; line-height: 1.2; }
+#screen[data-tour-card="light"] .tour-body { color: #3b466c; }
+#screen[data-tour-card="light"] :is(.tour-skip, .tour-next) {
+  padding: 6px 20px;
+  border-radius: 999px;
+  font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+#screen[data-tour-card="light"] .tour-skip { border-color: transparent; color: #3b466c; }
+#screen[data-tour-card="light"] .tour-next { box-shadow: 0 0 0 2px #e0c27a; }
+
 /* DE-EMPHASISED (user, 2026-09-23): findable when looked for, quieter than
  * everything else on the table — no filled face, a hairline in the plain
  * border, soft ink, a lighter glyph, and a little transparency that lifts on

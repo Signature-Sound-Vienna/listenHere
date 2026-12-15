@@ -522,6 +522,12 @@ Bild folgt
 
 Bilder mit {sigil} wurden mit KI erzeugt (Google Gemini).
 
+## ui:dyk.aiScroll
+<!-- register=all status=draft src=f7b9d8d6 -->
+> This scroll is an AI-generated illustration.
+
+Diese Schriftrolle ist eine KI-generierte Illustration.
+
 ## ui:dyk.enlarge
 <!-- register=all status=existing src=5d2eedbd -->
 > Show the picture bigger

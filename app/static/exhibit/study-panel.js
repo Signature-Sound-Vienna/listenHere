@@ -348,6 +348,20 @@ const TABS = [
           "Where the explorers live (roadmap 29). Overlay is the shipped interface: an explorer is drawn over the half, opened from the band or the view switch. Zone is the split layout: an always-visible explorer zone on top of each half, with tabs By year and By conductor, and a tapped year or conductor opens its card in the side slot beside the waveforms, which stay in view. Zone brings the side slot with it; a chip tap gives the slot back to the annotation text, and the slot's × closes the card.",
       },
       {
+        key: "dykHome",
+        label: "Did-you-know place",
+        options: ["card", "scroll"],
+        hint:
+          "Where the “Did you know?” story lives. Card is the shipped place, under the card's own facts. Scroll drops a rolled-up scroll onto the card's foot shortly after the card opens, a little differently each time: a tap unrolls it, a finger moves it, and the × or a pull upwards on its foot rolls it up. Opened, it leaves in confetti and champagne bubbles; still rolled up, it drops off the bottom. Needs the explorer zone.",
+      },
+      {
+        key: "dykScrollDelay",
+        label: "Scroll delay (s)",
+        options: [1, 2, 4, 6, 8],
+        hint:
+          "How long after a card opens its scroll drops in. Another card starts the wait again, so paging through years brings none. Only with the story's place set to scroll.",
+      },
+      {
         key: "dykImages",
         label: "Did-you-know images",
         options: ["on", "off"],
@@ -585,6 +599,13 @@ const TABS = [
         options: ["mask", "loop"],
         hint:
           "How a step points at its target, an A/B: mask dims everything but the target; loop is a hand-drawn loop round it in the switch cue's line — it draws itself once and a sixth round, stays a few seconds, redraws, and undraws before the next one draws.",
+      },
+      {
+        key: "tourCard",
+        label: "Tour popup",
+        options: ["theme", "light"],
+        hint:
+          "The tour's popup. Theme wears the palette's own panel colours; light is the landing page's look, a near-white sheet with cobalt ink and brass, so it stands off a dark table.",
       },
       // Chanda's demo feedback (2026-09-01): the per-recording notes were
       // authored, shipped in the payload, and rendered nowhere.

@@ -315,6 +315,13 @@ const DEFAULTS = {
   //               (viewsEnabled), so the sidecar and modules load.
   // Not `layout=split`: `root.dataset.split` already names the halves' split.
   explorers: "overlay",
+  // WHERE THE "DID YOU KNOW?" STORY LIVES (user, 2026-12-15; dyk-scroll.js):
+  //   "card"   — the shipped place: under the card's own facts (`dykSkin`).
+  //   "scroll" — a rolled scroll drops onto the card's foot shortly after
+  //              the card opens (`dykScrollDelay`), and a tap unrolls it. Needs
+  //              `explorers=zone`; elsewhere it falls back to the card.
+  dykHome: "card",
+  dykScrollDelay: 1, // seconds from a card to its scroll; a new card starts it again
   // THE "DID YOU KNOW?" FIGURES (content/dyk/, dyk.js). The museum text itself
   // is CONTENT and always on — there is no knob for it, and the A/B rule for UX
   // variants does not reach authored content (user, 2026-09-18). What IS a knob
@@ -710,6 +717,10 @@ const DEFAULTS = {
   // line — drawing itself once and a sixth round, staying, redrawing, and
   // undrawing before the next step's loop draws (user, 2026-09-23).
   tourStyle: "mask",
+  // The tour's popup: "theme" wears the palette's panel colours; "light" is the
+  // landing page's look, a near-white sheet with cobalt ink and brass, the same in
+  // every theme, so it lifts off a dark table (user, 2026-12-15).
+  tourCard: "theme",
   // A step with no progress for this long folds the tour away quietly. 0 =
   // never; the attract loop's own idle timer is separate and untouched.
   tourIdleMs: 45000,
@@ -800,6 +811,10 @@ export function readConfig(search = typeof location === "undefined" ? "" : locat
   if (out.explorers === "zone") {
     out.sideSlot = "annotations";
     if (!q.has("stripHeight")) out.stripHeight = out.stripHeightZone;
+  }
+  if (out.dykHome !== "card" && (out.dykHome !== "scroll" || out.explorers !== "zone")) {
+    console.warn(`exhibit: dykHome "${out.dykHome}" needs to be "scroll" with explorers=zone — using "card"`);
+    out.dykHome = "card";
   }
   // A viewport that starts in another view needs the switch to get back —
   // unless the zone is the way in, where the tabs are always there.

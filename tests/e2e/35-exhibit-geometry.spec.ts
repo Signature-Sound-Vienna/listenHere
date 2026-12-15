@@ -917,6 +917,8 @@ test.describe('35. Week 2 — the study panel and themes', () => {
       'attractFadeMs=400', // …crossfaded, since nobody tapped for it
       'attractSwitch=often', // a switch every 10–15 s, concerts only (user, 2026-12-15)
       'switchFadeMs=120', // a tapped switch closes the gap a cut leaves (user, 2026-12-15)
+      'dykHome=scroll', // the story drops in as a scroll (user, 2026-12-15)
+      'tourCard=light', // the popups in the landing page's look (user, 2026-12-15)
       'switchCue=arrow', // switches a side did not make are shown (alpha-tester feedback, 2026-09-10)
     ]) {
       expect(search).toContain(pair);
@@ -982,14 +984,14 @@ test.describe('35. Week 2 — the study panel and themes', () => {
     // name instead. What must hold is that the two half-selectors come first and
     // the story's knobs after them — a reader reaching for "which view does this
     // half start in" should not have to read past four ways to draw a notepad.
-    await expect(rows).toHaveCount(9);
+    await expect(rows).toHaveCount(11);
     await expect(rows.nth(0).locator('.study-label')).toHaveText(/Near half/);
     await expect(rows.nth(1).locator('.study-label')).toHaveText(/Far half/);
     await expect(rows.nth(2).locator('.study-label')).toHaveText(/View switch/);
     // The explorers' layout (roadmap 29, 0.132.0): overlay or the zone.
     await expect(rows.nth(3).locator('.study-label')).toHaveText(/Explorers/);
     const labels = await rows.locator('.study-label').allTextContents();
-    for (const want of ['Did-you-know images', 'Did-you-know skin', 'Did-you-know width', 'Did-you-know tilt', 'Did-you-know face']) {
+    for (const want of ['Did-you-know place', 'Scroll delay', 'Did-you-know images', 'Did-you-know skin', 'Did-you-know width', 'Did-you-know tilt', 'Did-you-know face']) {
       expect(labels.some((l) => l.includes(want)), `the Views tab lost "${want}"`).toBe(true);
     }
     // Listen is the default in both halves, and marked as such.

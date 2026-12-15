@@ -261,6 +261,9 @@ const CATALOGUE = {
   "dyk.aiImages": {
     en: "Images showing {sigil} were generated using AI (Google Gemini).",
   },
+  // At the foot of the opened scroll (?dykHome=scroll, dyk-scroll.js): its
+  // pictures were painted by an AI model from our own drawings.
+  "dyk.aiScroll": { en: "This scroll is an AI-generated illustration." },
   // A real picture in the story opens big on a tap (dyk.js openLightbox).
   "dyk.enlarge": { en: "Show the picture bigger" },
   "dyk.closeImage": { en: "Close the picture" },

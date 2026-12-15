@@ -29,10 +29,14 @@
 * `?attractSwitch=often` (opt-in, study panel): the attract loop changes recording every 10 to 15 seconds, on section boundaries where the pace allows, among the piece's New Year's Concert recordings only, and never into a passage a recording cuts.
 * `?attractFadeMs` (opt-in, study panel; 400 in the staff preset): the attract loop's own switches crossfade, over before the new section starts. `?switchFadeMs` (opt-in, study panel; 120 in the staff preset): a tapped switch crossfades very briefly, which closes the gap of 30–190 ms a cut leaves.
 * Under the landing page, concert recordings missing from the metadata sidecar (2003, 2005, 2012, 2016, and 2021) take their conductor, year, and portrait from the concerts sidecar.
-* Opened with no settings (`/exhibit`), the exhibit starts from the staff preset, which now includes the landing page, `attractSwitch=often`, the three pieces in turn (`attractPieces`), `chipTap=jump`, `ringAfterMs=8000`, and `timelineRuns=repeat`; a portrait window is not turned again (`stageRotation=0`). Any parameter except `screen` and `boost` keeps the address as written, over the shipped defaults.
+* Opened with no settings (`/exhibit`), the exhibit starts from the staff preset, which now includes the landing page, `attractSwitch=often`, the three pieces in turn (`attractPieces`), `chipTap=jump`, `ringAfterMs=8000`, `timelineRuns=repeat`, `dykHome=scroll`, and `tourCard=light`; a portrait window is not turned again (`stageRotation=0`). Any parameter except `screen` and `boost` keeps the address as written, over the shipped defaults.
 * Fix: with `?bandTap=shimmer` on an upright screen, the shimmer poked past the edge and the page could be dragged sideways.
 * Testing: new 35.34 and spec 66.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
+* `?dykHome=scroll` (opt-in, study panel; needs `explorers=zone`): the "Did you know?" story leaves the card and drops in as a rolled-up scroll onto the card's foot, `?dykScrollDelay` seconds (1) after the card opens, with a slightly different fall each time. A tap unrolls it, a finger moves it, and the × or a pull upwards on its foot rolls it up. Opened, it leaves in confetti and champagne bubbles; still rolled up, it drops off the bottom. The scroll's AI-painted pictures are disclosed at its foot.
+* Testing: new spec 67.
+* `?tourCard=light` (opt-in, study panel): the tour's popups wear the landing page's look in every theme, a near-white sheet with cobalt ink and brass.
+* Testing: new 50.11.
 
 ### 0.140.0 -- The exhibit's German content
 * The content sheets in `content/i18n/de/` reach the payloads: "Did you know?" through `prep_exhibit_dyk.py`; annotations, section names, and piece titles through `prep_exhibit_data.py`; and the Scholz note through `prep_exhibit_metadata.py`. All three use one parser, `ContentMerge` in `prep_exhibit_i18n.py`.

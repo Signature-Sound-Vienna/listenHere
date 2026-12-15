@@ -77,6 +77,9 @@ export default {
   "dyk.aiImages": {
    "de": "Bilder mit {sigil} wurden mit KI erzeugt (Google Gemini)."
   },
+  "dyk.aiScroll": {
+   "de~draft": "Diese Schriftrolle ist eine KI-generierte Illustration."
+  },
   "dyk.closeImage": {
    "de": "Bild schließen"
   },

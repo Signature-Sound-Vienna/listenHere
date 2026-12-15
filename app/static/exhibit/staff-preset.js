@@ -69,7 +69,9 @@ export const STUDY_PRESET = {
   chipTap: "jump",
   ringAfterMs: 8000,
   timelineRuns: "repeat",
-  // The story as a spiral notepad in handwriting (user, 2026-12-10).
+  // The story drops in as a scroll (user, 2026-12-15); the spiral notepad of
+  // 2026-12-10 is what the card shows when the place is set back to "card".
+  dykHome: "scroll",
   dykSkin: "coil",
   dykFont: "hand",
   // WHAT ALPHA TESTING HAS SETTLED ON (user, 2026-09-01). These four are no
@@ -94,6 +96,7 @@ export const STUDY_PRESET = {
   // buttons, so the staff table shows both entries; the attention style stays
   // the default until the A/B says otherwise.
   tour: "both",
+  tourCard: "light", // the popups in the landing page's look (user, 2026-12-15)
   audienceAll: true,
   pinExpiry: "auto",
   // The warm-kiosk experience asked for on the iPad (2026-08-26): everything

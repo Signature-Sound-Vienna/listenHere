@@ -1236,6 +1236,7 @@ function showCard(vp, name) {
   // The card's fits (the programme, the roster's story) measure, so they run
   // once the slot has its width.
   handle.refit?.();
+  tellDykScroll(vp);
 }
 
 /**
@@ -1251,7 +1252,30 @@ function closeCard(vp, { sync = true } = {}) {
   if (vp.sideCloseEl) i18nAttr(vp.sideCloseEl, "aria-label", "panel.close", vp.language);
   if (sync) syncSlot(vp);
   bandHandle?.setCurrentView(vp.index, "listen");
+  vp.dykScroll?.cardClosed();
   return true;
+}
+
+/** ?dykHome=scroll: the story drops in as a scroll of its own (dyk-scroll.js). */
+async function mountDykScrolls(dyk) {
+  const { createDykScroll } = await import("./dyk-scroll.js");
+  for (const vp of viewports) {
+    vp.dykScroll = createDykScroll(vp, {
+      entryFor: (view, at) => (view === "years" ? dyk.forYear(at) : dyk.forConductor(at)),
+      audienceStore: data.audience,
+      rotationOf: () => rotationFor(config, vp.index) + (Number(config.stageRotation) || 0),
+      delay: config.dykScrollDelay,
+      font: config.dykFont,
+      images: config.dykImages !== "off",
+    });
+    tellDykScroll(vp); // a card may have opened meanwhile
+  }
+}
+/** Tell the scroll which card is showing. */
+function tellDykScroll(vp) {
+  if (!vp.card) return;
+  const { year, conductor } = vp.views[vp.card].state();
+  vp.dykScroll?.show(vp.card, vp.card === "years" ? year : conductor);
 }
 
 /**
@@ -1260,6 +1284,7 @@ function closeCard(vp, { sync = true } = {}) {
  * card itself has already gone with setView(vp, "listen").
  */
 function resetZone(vp) {
+  vp.dykScroll?.clear();
   const c = concertsResolved;
   const resting = (n) =>
     openingFor(n, {}) ??
@@ -1328,6 +1353,7 @@ window._exhibitTest = {
   // the explorer's own state.
   view: (i) => viewports[i]?.view ?? null,
   setView: (i, name, opening) => setView(viewports[i], name, opening),
+  dykScroll: (i) => viewports[i]?.dykScroll?.state() ?? null,
   yearsView: (i) => viewports[i]?.views.years?.state() ?? null,
   conductorsView: (i) => viewports[i]?.views.conductors?.state() ?? null,
   // The language picker (0.138.0): a half's language, and the semantic switch
@@ -1424,6 +1450,7 @@ async function relanguage(vp, code) {
     bandHandle.setLanguage(vp.index, code);
   }
   vp.langPicker?.paint();
+  vp.dykScroll?.relanguage();
   await rebuildViews(vp, token);
 }
 
@@ -1510,6 +1537,7 @@ async function boot() {
     dykData.then((d) => {
       dykResolved = d;
       window._exhibitTest.dyk = d;
+      if (d && config.dykHome === "scroll") mountDykScrolls(d);
     });
     window.addEventListener("resize", () => {
       for (const vp of viewports) if (vp.view !== "listen") positionView(vp);

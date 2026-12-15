@@ -23,6 +23,8 @@
 * `?timelineRuns=repeat` (opt-in, study panel Layout tab): the year timeline draws no band over a conductor's run of several years (Boskovsky 1955–79, Maazel 1980–86); every year shows its conductor's own medallion and name.
 * Testing: new 37.36 and 37.37; spec 37: 37 passed in each browser.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
+* `?dykHome=scroll` (opt-in, study panel; needs `explorers=zone`): the "Did you know?" story leaves the card and drops in as a rolled-up scroll onto the card's foot, `?dykScrollDelay` seconds (1) after the card opens, with a slightly different fall each time. A tap unrolls it, a finger moves it, and the × or a pull upwards on its foot rolls it up. Opened, it leaves in confetti and champagne bubbles; still rolled up, it drops off the bottom. The scroll's AI-painted pictures are disclosed at its foot.
+* Testing: new spec 67, 10 passed in each browser.
 
 ### 0.140.0 -- The exhibit's German content
 * The content sheets in `content/i18n/de/` reach the payloads: "Did you know?" through `prep_exhibit_dyk.py`; annotations, section names, and piece titles through `prep_exhibit_data.py`; and the Scholz note through `prep_exhibit_metadata.py`. All three use one parser, `ContentMerge` in `prep_exhibit_i18n.py`.

@@ -352,7 +352,7 @@ test.describe('47. The attract loop', () => {
 
   // 47.9 The study panel offers the loop on its own tab: the demo button and
   // five parameters, the one idle timer first (35.25 pins the preset's 3 min).
-  test('47.9 the study panel has an Attract tab with the demo button and five parameters', async ({ page }) => {
+  test('47.9 the study panel has an Attract tab with the demo button and seven parameters', async ({ page }) => {
     await boot(page, 'debug=1&studyPanel=true');
     await page.click('.study-cog');
     await page.click('.study-tab[data-tab="attract"]');
@@ -362,6 +362,8 @@ test.describe('47. The attract loop', () => {
       'Screen idle after (ms; 0 = off)',
       'Silence between passes (ms)',
       'Reload in the silence',
+      'Switches recording',
+        'Fade at switches (ms)',
       'Annotations shown',
       'Logo language',
     ]);

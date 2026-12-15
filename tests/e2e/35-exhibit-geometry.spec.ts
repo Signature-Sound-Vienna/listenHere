@@ -909,6 +909,14 @@ test.describe('35. Week 2 — the study panel and themes', () => {
       'attractAfterIdleMs=180000', // the attract loop: a screen untouched for 3 min (user, 2026-09-07; one timer since 2026-09-16)
       'arbiter=broadcast', // two screens, one set of speakers: the loop's mirror and hand-off need it (2026-09-10)
       'room=shared', // the room machine: every window of the PC mirrors the audible one (2026-09-11)
+      'landing=page', // where every visit starts (user, 2026-12-15)
+      'chipTap=jump', // these three from the museum panel (user, 2026-12-14)
+      'ringAfterMs=8000',
+      'timelineRuns=repeat',
+      'attractPieces=fledermaus', // the loop under the landing page: the three pieces,
+      'attractFadeMs=400', // …crossfaded, since nobody tapped for it
+      'attractSwitch=often', // a switch every 10–15 s, concerts only (user, 2026-12-15)
+      'switchFadeMs=120', // a tapped switch closes the gap a cut leaves (user, 2026-12-15)
       'switchCue=arrow', // switches a side did not make are shown (alpha-tester feedback, 2026-09-10)
     ]) {
       expect(search).toContain(pair);
@@ -917,6 +925,46 @@ test.describe('35. Week 2 — the study panel and themes', () => {
     expect(search).not.toContain('stripHeight'); // a reset, not a merge
     const ok = await page.evaluate(() => (window as any)._exhibitTest.ready);
     expect(ok, 'the exhibit boots under the preset').toBe(true);
+  });
+
+  // 35.34 Opened with no settings, the exhibit starts from the staff preset and
+  // its landing page (user, 2026-12-15), spelled out in the address. `screen`
+  // says which window this is, so it does not count as a setting; anything else
+  // does, and leaves the address, and the shipped defaults under it, alone.
+  test('35.34 a bare address starts from the staff preset; any setting leaves it alone', async ({ page }) => {
+    const open = async (url: string) => {
+      await page.goto(url);
+      expect(await page.evaluate(() => (window as any)._exhibitTest.ready)).toBe(true);
+      return page.evaluate(() => {
+        const c = (window as any)._exhibitTest.config;
+        return {
+          search: location.search,
+          sheets: document.querySelectorAll('.lp-sheet').length,
+          c: { landing: c.landing, explorers: c.explorers, studyPanel: c.studyPanel, stageRotation: c.stageRotation },
+        };
+      });
+    };
+    const preset = { landing: 'page', explorers: 'zone', studyPanel: true };
+
+    await page.setViewportSize({ width: 1080, height: 1920 });
+    const portrait = await open('/exhibit');
+    expect(portrait.c).toEqual({ ...preset, stageRotation: 0 }); // the panel is turned already
+    expect(portrait.sheets).toBe(2);
+    expect(portrait.search).toContain('landing=page');
+    // Nothing pokes past the edge, or a finger drags the whole table sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1080);
+
+    const second = await open('/exhibit?screen=1');
+    expect(second.c).toEqual({ ...preset, stageRotation: 0 });
+    expect(second.search).toContain('screen=1');
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    expect((await open('/exhibit')).c).toEqual({ ...preset, stageRotation: 90 });
+
+    const composed = await open('/exhibit?debug=1');
+    expect(composed.search).toBe('?debug=1');
+    expect(composed.c).toEqual({ landing: 'off', explorers: 'overlay', studyPanel: false, stageRotation: 0 });
+    expect(composed.sheets).toBe(0);
   });
 
   // 35.29 The Views tab (user, 2026-09-03): each half's starting view is a

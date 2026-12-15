@@ -382,8 +382,9 @@ export class TurnTaking {
    * @param {number} [opts.grantMs]
    * @param {number} [opts.denyCooldownMs]
    */
-  constructor({ transport, room = null, policy = "hijack", grantMs = 8000, denyCooldownMs = 0 }) {
+  constructor({ transport, room = null, policy = "hijack", grantMs = 8000, denyCooldownMs = 0, switchFadeMs = 0 }) {
     this._transport = transport;
+    this._fade = switchFadeMs > 0 ? { fadeMs: switchFadeMs } : undefined; // ?switchFadeMs
     this._room = room;
     this._listeners = new Set();
     this._link = room?.worker ?? null;
@@ -441,7 +442,7 @@ export class TurnTaking {
    */
   _execute({ file, seekTime }) {
     if (this._room && this._transport.muted) this._room.unmute();
-    this._transport.select(file, seekTime);
+    this._transport.select(file, seekTime, true, this._fade);
   }
 
   /** True when the machine is the room's (room-worker.js), not this window's. */

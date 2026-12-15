@@ -87,6 +87,12 @@ const DEFAULTS = {
   // museum) — no bands, every year's column carries its conductor's own
   // medallion and name, as a single year already does.
   timelineRuns: "band",
+  // The landing page (landing.js; museum feedback 2026-12-10, ruled 2026-12-14):
+  // "page" lays a sparse white sheet over each half (title, one sentence, a
+  // cycling conductor medallion, one tap target) that replaces the attract band;
+  // a half untouched for attractAfterIdleMs is tidied and its sheet comes back,
+  // whatever the other half is doing. "off" (shipped): no sheets.
+  landing: "off",
   // A uniform scale for the whole screen (user, 2026-12-10, the iPad demo):
   // 1 is the shipped size. Below 1 the screen is laid out larger and scaled
   // down as one final transform on #screen, like stageRotation, so a small
@@ -681,6 +687,10 @@ const DEFAULTS = {
   // one at the moment of the switch, on every viewport but the taker's. A
   // reader who chose the jump needs no telling. "off" | "arrow".
   switchCue: "off",
+  // A crossfade at a TAPPED switch, in ms (user, 2026-12-15). Very short, so the
+  // tap still feels answered at once: a plain cut (0, shipped) leaves 30–190 ms
+  // of silence while the new recording starts. The loop's own is ?attractFadeMs.
+  switchFadeMs: 0,
 
   // --- the tour (roadmap 27; tour-steps.js + ../js/tour/tour.js; user rulings
   // 2026-09-22/23) ---
@@ -735,6 +745,14 @@ const DEFAULTS = {
   // The pieces the loop cycles through, comma-separated payload ids; empty =
   // the one piece loaded. Each reload in the silence moves to the next.
   attractPieces: "",
+  // When a pass changes recording: "annotations" (shipped) at each shown
+  // annotation's moment, to the recording it speaks of; "often" (user,
+  // 2026-12-15) every 10 to 15 seconds, on section boundaries where the pace
+  // allows, among the New Year's Concert recordings only (attract-switches.js).
+  attractSwitch: "annotations",
+  // A crossfade at the loop's own switches, in ms (user, 2026-12-15: a cut nobody
+  // tapped for is jarring). 0 (shipped): a cut, as at a tapped switch (?switchFadeMs).
+  attractFadeMs: 0,
   // ?studyPanel=true mounts the staff-facing cog + tabbed parameter panel
   // (study-panel.js) for in-situ design discussion. Never on for visitors.
   studyPanel: false,

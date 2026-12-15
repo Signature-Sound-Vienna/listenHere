@@ -55,11 +55,19 @@ import { createAnnotationList, groupForFileIn, hasGroupStory } from "./annotatio
 // the exhibit's steps are data of its own.
 import { createTour } from "../js/tour/tour.js";
 import { buildTourSteps } from "./tour-steps.js";
-import { loadConcerts, loadDyk } from "./concerts.js";
+import { concertRecordings, loadConcerts, loadDyk } from "./concerts.js";
 import { createAttractLoop } from "./attract.js";
+import { createLanding, prepareLanding } from "./landing.js";
 import { attachDragScroll } from "./drag-scroll.js";
 import { createRoom, ghostAngleFor, roomViewportId } from "./room.js";
+import { bareAddressQuery } from "./staff-preset.js";
 
+// Opened with no settings, the exhibit starts from the staff preset and the
+// landing page (staff-preset.js). Rewritten in place, before anything reads it.
+const bareQuery = bareAddressQuery(location.search, {
+  portrait: window.innerHeight > window.innerWidth,
+});
+if (bareQuery) history.replaceState(history.state, "", location.pathname + bareQuery + location.hash);
 const config = readConfig();
 setDebug(config.debug);
 // The language registry and the interface translations (i18n.js), installed
@@ -221,6 +229,9 @@ function buildScreen(root) {
       );
     }
   }
+  // The landing page (?landing=page): the screen stays hidden until its sheets
+  // are built, so a visitor never sees the interface flash before them.
+  if (config.landing === "page") prepareLanding(root);
 
   const viewports = [];
   const bands = [];
@@ -1516,6 +1527,22 @@ async function boot() {
     });
   }
 
+  // The landing page names the concert being heard, and the attract loop under it
+  // moves between the concerts only (?attractSwitch=often), so it needs to know
+  // which recordings they are. It also introduces the pieces the metadata sidecar
+  // has not met: their concerts' conductor, year, and portrait come from the
+  // archives here, or the band and the strips would show a bare file name.
+  let concertFiles = new Map();
+  if (config.landing === "page" || config.attractSwitch === "often") {
+    concertsData ??= loadConcerts({ debug: config.debug });
+    concertFiles = concertRecordings(exhibit.order, await concertsData);
+    const known = exhibit.metadata?.recordings ?? {};
+    const added = [...concertFiles].filter(([file]) => !known[file]);
+    if (added.length) {
+      exhibit.metadata = { ...exhibit.metadata, recordings: { ...known, ...Object.fromEntries(added) } };
+    }
+  }
+
   const store = new AudienceStore(
     Array.from({ length: config.viewports }, (_, i) =>
       config.audiences[i] ?? config.audiences[0],
@@ -1597,6 +1624,7 @@ async function boot() {
     policy: config.turnPolicy,
     grantMs: config.turnGrantMs,
     denyCooldownMs: config.turnDenyCooldownMs,
+    switchFadeMs: config.switchFadeMs,
   });
   window._exhibitTest.turns = turns;
   data.turns = turns;
@@ -2829,6 +2857,40 @@ async function boot() {
     console.log("exhibit: config", config);
     installFrameProbe(transport);
   }
+  // One half tidied: back to the listening view with nothing shown, pinned,
+  // marked, or zoomed, its glass on the hook. The attract sweep runs it on
+  // every half; the landing page (?landing=page) on one half by itself.
+  const sweepHalf = (vp) => {
+    setView(vp, "listen");
+    vp.marker?.reset();
+    // The physical reset put the glass on its hook; the SEMANTIC marker
+    // goes with it, or the next bare switch would snap to a moment nobody
+    // can see (a v1 gap, closed with the room machine).
+    if (vp.markerIx != null) {
+      vp.markerIx = null;
+      vp.markerFile = null;
+      publishMarker(vp);
+    }
+    vp.zoom?.setLevel(config.zoomLevels[0] ?? 1);
+    clearWash(vp);
+    vp.shownId = null;
+    vp.focusPinned = false;
+    cancelPinExpiry(vp);
+    cancelDetailFade(vp);
+    setPanelOpen(vp, false);
+    // A new visitor finds every answer covered again.
+    vp.annList?.resetReveals();
+    // …and the strips in the look the exhibit starts in (?ribbon), the
+    // remembered one forgotten.
+    vp.setLook?.(config.ribbon === "first" ? "ribbon" : "wave");
+    // …and the language the half is configured in (the picker, 0.138.0):
+    // its explorers are rebuilt in it, at the choices resetZone sets next.
+    vp.langPicker?.close();
+    relanguage(vp, configuredLanguage(vp.index));
+    // …and the explorer zone on its first tab, each chooser at rest.
+    if (ZONE) resetZone(vp);
+    renderAnnotations(vp, store);
+  };
   // THE ATTRACT LOOP (attract.js; plan §4.4, ruled 2026-09-07). Created only
   // when ?attractAfterIdleMs is set — the shipped default is off — so the
   // kiosk without it neither listens for idleness nor opens a channel. The
@@ -2837,37 +2899,7 @@ async function boot() {
   // hooks, and nobody holding the clock.
   if (config.attractAfterIdleMs > 0) {
     const sweepTable = () => {
-      for (const vp of viewports) {
-        setView(vp, "listen");
-        vp.marker?.reset();
-        // The physical reset put the glass on its hook; the SEMANTIC marker
-        // goes with it, or the next bare switch would snap to a moment nobody
-        // can see (a v1 gap, closed with the room machine).
-        if (vp.markerIx != null) {
-          vp.markerIx = null;
-          vp.markerFile = null;
-          publishMarker(vp);
-        }
-        vp.zoom?.setLevel(config.zoomLevels[0] ?? 1);
-        clearWash(vp);
-        vp.shownId = null;
-        vp.focusPinned = false;
-        cancelPinExpiry(vp);
-        cancelDetailFade(vp);
-        setPanelOpen(vp, false);
-        // A new visitor finds every answer covered again.
-        vp.annList?.resetReveals();
-        // …and the strips in the look the exhibit starts in (?ribbon), the
-        // remembered one forgotten.
-        vp.setLook?.(config.ribbon === "first" ? "ribbon" : "wave");
-        // …and the language the half is configured in (the picker, 0.138.0):
-        // its explorers are rebuilt in it, at the choices resetZone sets next.
-        vp.langPicker?.close();
-        relanguage(vp, configuredLanguage(vp.index));
-        // …and the explorer zone on its first tab, each chooser at rest.
-        if (ZONE) resetZone(vp);
-        renderAnnotations(vp, store);
-      }
+      for (const vp of viewports) sweepHalf(vp);
       if (config.marker === "glass") syncGhosts();
       turns.reset();
     };
@@ -2882,12 +2914,66 @@ async function boot() {
       bandEl: band.el,
       ixFor: (file, time) => getClosestAlignmentIx(data.grids, time, file),
       timeFor: (file, ix) => getCorrespondingTime(data.grids, file, ix),
+      concertFiles: [...concertFiles.keys()],
       sweep: sweepTable,
     });
     window._exhibitTest.attract = attractLoop;
     // The arrival tour (roadmap 27): the touch that lowers the band starts the
-    // walkthrough on the half that was touched, and only there.
-    if (tourArrival()) attractLoop.onArrive((i) => viewports[i]?.tour?.start("arrival"));
+    // walkthrough on the half that was touched, and only there. Under the
+    // landing page the band never shows, so the sheet's lift starts it instead.
+    if (tourArrival() && config.landing !== "page") {
+      attractLoop.onArrive((i) => viewports[i]?.tour?.start("arrival"));
+    }
+  }
+  // THE LANDING PAGE (landing.js; ?landing=page, ruled 2026-12-14): a sheet per
+  // half in place of the attract band, each half returning to it by itself. The
+  // loop above plays underneath from the load (user, 2026-12-15).
+  if (config.landing === "page") {
+    // What is being heard, for the sheet's portrait, year, and line; null in silence.
+    const hearing = () => {
+      const file = transport.activeFile;
+      if (!file || !transport.sounding) return null;
+      const meta = metadataFor(exhibit, file);
+      const ix = getClosestAlignmentIx(exhibit.grids, transport.time, file);
+      const at = (level) =>
+        exhibit.sections.find((s) => s.level === level && s.label && s.indexPair[0] <= ix && ix < s.indexPair[1]);
+      return {
+        file,
+        piece: exhibit.piece.title,
+        sections: [at(1), at(2)].filter(Boolean).map((s) => ({ id: s.id, label: s.label })),
+        name: meta.conductor || meta.displayShort || meta.ensemble || "",
+        ensemble: meta.conductor ? meta.ensemble || "" : "",
+        year: meta.year ?? null,
+        concert: concertFiles.has(file),
+        src: portraitUrl(meta),
+        progress: attractLoop?.turnProgress() ?? null,
+      };
+    };
+    const landing = createLanding({
+      config,
+      viewports,
+      root,
+      // The medallion's roster; the sidecar is fetched here if no explorer asked.
+      concerts: concertsData ?? loadConcerts({ debug: config.debug }),
+      portraitUrl: (path) => portraitUrl({ portrait: path }),
+      hearing,
+      languages: langPickerOn()
+        ? offeredLanguages().map((code) => ({ code, name: languageInfo(code)?.endonym || code }))
+        : [],
+      setLanguage: (vp, code) => {
+        relanguage(vp, code);
+        attractLoop?.playAfterRefusal();
+      },
+      sweepHalf: (vp) => {
+        sweepHalf(vp);
+        if (config.marker === "glass") syncGhosts();
+      },
+      onEnter: (vp) => {
+        attractLoop?.playAfterRefusal();
+        if (tourArrival()) vp.tour?.start("arrival");
+      },
+    });
+    window._exhibitTest.landing = landing;
   }
   return true;
 }

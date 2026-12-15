@@ -52,7 +52,7 @@ const ID_KEY = "lh-exhibit-room-id";
 const WORKER_URL = "./room-worker.js";
 const WORKER_NAME = "lh-exhibit-room";
 /** The worker protocol: bump it when the intents or the snapshot change shape. */
-export const ROOM_PROTOCOL = 2;
+export const ROOM_PROTOCOL = 3;
 const SYNC_MS = 1000;   // how often the audible window says where it is
 const PING_MS = 5000;   // the heartbeat to the room's worker; silent 15 s = gone (room-worker.js)
 const DRIFT_S = 0.1;    // a mirror further off than this re-seeks
@@ -324,7 +324,9 @@ export function createRoom({ config, transport, store, viewports, exhibit, now =
     // request, not arriving at the table: pressing "Go ahead" on a muted window
     // must not fade it in a moment before the granted take executes elsewhere
     // (turns.js unmutes the executing window instead).
-    if (e.target?.closest?.(".study-panel, .study-cog, .vp-turn")) return;
+    // Choosing a language on the landing page is not arriving either: the sheet
+    // stays, so the attract loop plays on under it.
+    if (e.target?.closest?.(".study-panel, .study-cog, .vp-turn, .lp-langs")) return;
     touch({ viewport: viewportOf(e.target) });
   };
   /** The half a pointer landed on: a viewport, or the attract band's copy turned to that reader. */
@@ -397,6 +399,8 @@ export function createRoom({ config, transport, store, viewports, exhibit, now =
           // The loop's facts the worker keeps (protocol 2): the newest window's
           // idle window wins, as its turn policy does.
           lastActivity: now(),
+          // Loaded onto its landing page: nobody is at this screen (protocol 3).
+          untouched: config.landing === "page",
           idleMs: Math.max(0, Number(config.attractAfterIdleMs) || 0),
         });
         const bye = () => send({ type: "bye" });

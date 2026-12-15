@@ -174,6 +174,29 @@ export function buildConcerts(json, { debug = false } = {}) {
   return data;
 }
 
+/**
+ * The payload's recordings of New Year's Concerts: file -> {year, conductor,
+ * ensemble, portrait}, in the payload's order, only those whose conductor has a
+ * portrait. The sidecar's own link (`playable`) counts first; it knows only the
+ * recordings the metadata build has met, so a file named for ONE concert year
+ * ("VPO-2021.wav") is taken at its word too. A range or a hedge in the name
+ * ("VPO-1951-1954", a studio recording of 1950; "VPO-1941 (& unbekannt)") is not.
+ *
+ * @param {string[]} files
+ * @param {object|null} concerts   from buildConcerts
+ */
+export function concertRecordings(files, concerts) {
+  const out = new Map();
+  for (const file of files) {
+    const year = concerts?.yearOf(file) ?? Number(/^VPO-(\d{4})\.wav$/.exec(file)?.[1]);
+    const concert = year ? concerts?.get(year) : null;
+    const portrait = concert && concerts.byConductor.get(concert.conductor)?.portraits[0]?.path;
+    if (!portrait) continue;
+    out.set(file, { year, conductor: concert.conductor, ensemble: concert.orchestra, portrait });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // "Did you know?" — the museum's authored text about six of these concerts and
 // six of these conductors (content/dyk/, tools/prep_exhibit_dyk.py).

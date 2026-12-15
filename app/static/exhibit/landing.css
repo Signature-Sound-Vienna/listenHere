@@ -1,0 +1,372 @@
+/* exhibit/landing.css — THE LANDING PAGE (?landing=page; landing.js).
+ *
+ * Linked by landing.js only when the landing is on, so the shipped exhibit
+ * loads none of it. Every size is a share of the HALF (container units on
+ * .landing), so the sheet looks the same at the 1080 px design width and on
+ * the museum's 1440 px panel, and needs nothing from the device-profile work.
+ *
+ * The ground is white with the Salon theme's accents (museum feedback,
+ * 2026-12-10): the room's cobalt as ink, its brass as the ring and the rules.
+ * The house blue and font from the sister exhibit replace --lp-ink and the
+ * stacks once its CSS arrives. */
+
+#screen[data-landing="page"] {
+  --lp-ground: #fcfbf7;
+  --lp-ink: #0f1f4a;
+  --lp-ink-soft: #3b466c;
+  --lp-ink-faint: rgba(15, 31, 74, 0.16);
+  --lp-on-ink: #fff6e0;
+  --lp-accent: #b8913f;
+  --lp-accent-light: #e0c27a;
+  --lp-accent-dark: #8a6a26;
+  --lp-sans: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+/* The sheets stand in for the attract band (landing.js header). */
+#screen[data-landing="page"] .attract-band { display: none !important; }
+
+/* Every half on its landing: the band's slot goes blank on the landing ground, its
+ * space kept, so nothing moves when it fades in. It still takes taps (landing.js). */
+#screen[data-landing-all="down"] { background-color: var(--lp-ground); }
+#screen[data-landing-all="down"] :is(.middle-band, .middle-band-slot) { opacity: 0; }
+#screen[data-landing-ready] { transition: background-color 0.5s ease; }
+#screen[data-landing-ready] :is(.middle-band, .middle-band-slot) { transition: opacity 0.5s ease; }
+/* The strap's leather runs 12 px under the band, past the sheet's edge. */
+.vp[data-landing="down"] .vp-strap-band { visibility: hidden; }
+
+.landing {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  container-type: size;
+  overflow: hidden;
+  color: var(--lp-ink);
+  background:
+    radial-gradient(70% 45% at 22% 50%, rgba(15, 31, 74, 0.07), rgba(15, 31, 74, 0) 70%),
+    var(--lp-ground);
+  font-family: var(--ex-font, Georgia, serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.35s ease, visibility 0s linear 0s;
+}
+.landing.is-lifted {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+}
+
+.lp-sheet {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 2.5cqh;
+  padding: 6cqh 6cqi 4cqh;
+}
+
+.lp-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5.5cqi;
+  min-height: 0;
+  --lp-disc: min(30cqi, 38cqh);
+}
+
+/* ---- what is heard: the piece and the place in it, over its conductor ------------ */
+.lp-concert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.6cqh;
+  /* The disc sets the column, never the words: a long section name hangs out on
+     both sides, or the title would re-wrap as the music moves on. */
+  width: calc(var(--lp-disc) + 4cqi);
+}
+.lp-hearing {
+  width: max-content;
+  max-width: 40cqi;
+  text-align: center;
+}
+.lp-hearing p { margin: 0; }
+.lp-head {
+  margin: 0;
+  font-family: var(--lp-sans);
+  font-size: clamp(12px, 1.7cqi, 26px);
+  line-height: 1.4;
+  color: var(--lp-ink-soft);
+}
+.lp-piece { font-size: clamp(16px, 2.45cqi, 38px); font-weight: 600; line-height: 1.3; }
+.lp-place {
+  min-height: 2.6em; /* two lines, always: "Exposition – Rosalinde's theme, …" needs both */
+  font-size: clamp(13px, 1.9cqi, 30px);
+  line-height: 1.3;
+  color: var(--lp-ink-soft);
+  text-wrap: balance;
+}
+.lp-hearing, .lp-medallion > .lp-head { opacity: 0; transition: opacity 0.5s ease; }
+.lp-concert.is-heard :is(.lp-hearing, .lp-medallion > .lp-head) { opacity: 1; }
+
+/* ---- the medallion ---------------------------------------------------------- */
+.lp-medallion {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.2cqh;
+  width: var(--lp-disc);
+}
+.lp-disc {
+  position: relative;
+  width: var(--lp-disc);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #dfe3ee;
+  perspective: calc(var(--lp-disc) * 3);
+  box-shadow: 0 1.4cqh 3.5cqh rgba(15, 31, 74, 0.2);
+}
+/* The coin: half a turn per change of conductor (landing.js TURN_MS). */
+.lp-coin {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform 1.1s cubic-bezier(0.45, 0.05, 0.25, 1);
+}
+.lp-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  background: #dfe3ee;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.lp-face:not([src]) { visibility: hidden; }
+.lp-face + .lp-face { transform: rotateY(180deg); }
+.lp-coin.is-blank .lp-face { visibility: hidden; }
+/* The rim: brass, filling with cobalt as this recording's turn runs out. */
+.lp-turn {
+  position: absolute;
+  inset: -4.4%;
+  width: 108.8%;
+  height: 108.8%;
+  transform: rotate(-90deg);
+  overflow: visible;
+  pointer-events: none;
+}
+.lp-turn circle { fill: none; stroke-width: 2.6; }
+.lp-turn-track { stroke: var(--lp-accent-light); }
+.lp-turn-run {
+  stroke: var(--lp-ink);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition: stroke-dashoffset 0.3s linear, opacity 0.4s ease;
+}
+.lp-disc.has-turn .lp-turn-run { opacity: 1; }
+/* One ripple off the rim as the music moves to the next concert. */
+.lp-ripple {
+  position: absolute;
+  inset: -4%;
+  border-radius: 50%;
+  border: 0.5cqi solid var(--lp-accent);
+  pointer-events: none;
+  animation: lp-ripple 1.3s ease-out forwards;
+}
+@keyframes lp-ripple {
+  from { transform: scale(1); opacity: 0.9; }
+  to   { transform: scale(1.28); opacity: 0; }
+}
+.lp-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25em;
+  width: max-content;
+  max-width: 38cqi;
+  text-align: center;
+}
+.lp-who { font-size: clamp(15px, 2.6cqi, 40px); font-weight: 600; line-height: 1.15; }
+.lp-when {
+  font-family: var(--lp-sans);
+  font-size: clamp(12px, 1.8cqi, 28px);
+  line-height: 1.3;
+  min-height: 3.7em; /* the concert and its large year, always: the disc must not move */
+  color: var(--lp-ink-soft);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* The concert being heard: its year is what tells one portrait's music from the
+ * next, so it is the largest thing under the disc. */
+.lp-year {
+  display: block;
+  font-family: var(--ex-font, Georgia, serif);
+  font-size: 1.95em;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  color: var(--lp-accent-dark);
+}
+
+/* ---- the words and the one tap target ------------------------------------------ */
+.lp-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.6cqh;
+  min-width: 0;
+}
+.lp-eyebrow {
+  margin: 0;
+  font-family: var(--lp-sans);
+  font-size: clamp(11px, 1.6cqi, 24px);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--lp-accent-dark);
+}
+.lp-title {
+  margin: 0;
+  font-size: clamp(28px, 6.2cqi, 100px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+/* "Neujahrskonzerte" is one word and has to fit the column whole. */
+.lp-title:lang(de) { font-size: clamp(26px, 5.6cqi, 90px); }
+.lp-hook {
+  margin: 0;
+  max-width: 24em;
+  font-size: clamp(15px, 2.7cqi, 42px);
+  line-height: 1.3;
+  color: var(--lp-ink-soft);
+  text-wrap: pretty;
+}
+.lp-enter {
+  margin-top: 1.6cqh;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 44px;
+  padding: 0.7em 1.5em 0.7em 1.1em;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-family: var(--lp-sans);
+  font-size: clamp(16px, 2.5cqi, 38px);
+  font-weight: 600;
+  color: var(--lp-on-ink);
+  background: var(--lp-ink);
+  cursor: pointer;
+  box-shadow: 0 0 0 0.2em var(--lp-accent-light), 0 0.5em 1.2em rgba(15, 31, 74, 0.25);
+  animation: lp-breathe 3.2s ease-in-out infinite;
+}
+.lp-enter-glyph {
+  width: 1.4em;
+  height: 1.4em;
+  flex: none;
+  fill: none;
+  stroke: var(--lp-accent-light);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lp-enter-ring {
+  stroke-dasharray: 2 3;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lp-ring 1.6s ease-out infinite;
+}
+@keyframes lp-breathe {
+  0%, 100% { box-shadow: 0 0 0 0.2em var(--lp-accent-light), 0 0.5em 1.2em rgba(15, 31, 74, 0.25); }
+  50%      { box-shadow: 0 0 0 0.42em rgba(224, 194, 122, 0.55), 0 0.5em 1.2em rgba(15, 31, 74, 0.25); }
+}
+@keyframes lp-ring {
+  0%   { transform: scale(0.6); opacity: 1; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-enter, .lp-enter-ring { animation: none; }
+  .lp-coin, .lp-turn-run { transition: none; }
+}
+
+/* ---- the foot: the attract band's marks, the funder's line, the languages ------- */
+.lp-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 3cqi;
+  padding-top: 2.2cqh;
+  border-top: 1px solid var(--lp-ink-faint);
+}
+.lp-credits {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2cqh;
+  min-width: 0;
+}
+.lp-logos {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.6cqh 3.2cqi;
+}
+.lp-mark {
+  display: block;
+  flex: none;
+  height: calc(clamp(22px, 3.3cqi, 54px) * var(--lp-mark-scale, 1));
+  aspect-ratio: var(--lp-mark-ratio, 3);
+  background: var(--lp-ink);
+  -webkit-mask: var(--lp-mark-src) center / contain no-repeat;
+  mask: var(--lp-mark-src) center / contain no-repeat;
+}
+.lp-fwf {
+  margin: 0;
+  max-width: 62cqi;
+  font-family: var(--lp-sans);
+  font-size: clamp(10px, 1.25cqi, 19px);
+  line-height: 1.35;
+  color: var(--lp-ink-soft);
+}
+.lp-langs {
+  display: flex;
+  flex: none;
+  border: 1.5px solid var(--lp-ink);
+  border-radius: 0.45em;
+  overflow: hidden;
+  font-family: var(--lp-sans);
+  font-size: clamp(14px, 1.9cqi, 28px);
+}
+.lp-lang {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.45em 0.95em;
+  border: 0;
+  border-left: 1px solid var(--lp-ink-faint);
+  font: inherit;
+  font-weight: 600;
+  color: var(--lp-ink);
+  background: transparent;
+  cursor: pointer;
+}
+.lp-lang:first-child { border-left: 0; }
+.lp-lang.is-on { color: var(--lp-on-ink); background: var(--lp-ink); }
+
+/* A tall, narrow half (a laptop's vertical split): the medallion above the words. */
+@container (max-aspect-ratio: 1/1) {
+  .lp-main { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+  .lp-text { align-items: center; }
+  .lp-main { --lp-disc: min(46cqi, 22cqh); }
+  .lp-title, .lp-title:lang(de) { font-size: clamp(26px, 9cqi, 90px); }
+  .lp-hook { font-size: clamp(15px, 4cqi, 40px); }
+  .lp-caption, .lp-hearing { max-width: 84cqi; }
+}

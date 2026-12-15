@@ -274,7 +274,11 @@ self.onconnect = (e) => {
           lastSeen: now,
           // A fresh window is not idle: its arrival counts as the room's latest
           // touch. A window back from its own reload keeps the clock it left with.
-          lastActivity: back ? back.lastActivity : now,
+          // One that loads onto its landing page (`untouched`, protocol 3) has
+          // nobody at it, reloaded or new: the attract loop may start at once.
+          lastActivity: msg.untouched
+            ? now - Math.max(0, Number(msg.idleMs) || 0)
+            : back ? back.lastActivity : now,
         });
         // The newest window's idle window wins, as its turn policy does.
         if (Number.isFinite(Number(msg.idleMs))) loop.idleMs = Math.max(0, Number(msg.idleMs) || 0);

@@ -49,6 +49,44 @@ Tippen Sie, um loszulegen
 
 Dieses Wissenschaftskommunikationsprojekt wurde durch den Wissenschaftsfond FWF finanziert: https://doi.org/10.55776/SCP1556025
 
+## ui:landing.hook
+<!-- register=all status=draft src=55b9c32c -->
+<!-- query: a draft for the museum and Chanda to correct (2026-12-14); "Sie" as in attract.tap -->
+> Explore the music and the history of Vienna's most famous concerts.
+
+Hören Sie sich durch die Geschichte der berühmtesten Konzerte Wiens.
+
+## ui:landing.hearing
+<!-- register=all status=draft src=b76b1972 -->
+> You are now hearing:
+
+Sie hören gerade:
+
+## ui:landing.performed
+<!-- register=all status=draft src=b6194fef -->
+<!-- query: stands over the CONDUCTOR's portrait and name, so not a literal "Gespielt von" -->
+> Performed by:
+
+Unter der Leitung von:
+
+## ui:landing.concert
+<!-- register=all status=draft src=b396b286 -->
+> New Year's Concert {year}
+
+Neujahrskonzert {year}
+
+## ui:landing.conducted
+<!-- register=all status=draft src=50ac8488 -->
+> Conducted {years}
+
+Dirigierte {years}
+
+## ui:landing.conducts
+<!-- register=all status=draft src=486d83bd -->
+> Conducts {years}
+
+Dirigiert {years}
+
 ## ui:listen.nowPlaying
 <!-- register=all status=draft src=0906bc70 -->
 > Now playing

@@ -89,6 +89,24 @@ export default {
   "dyk.imagePending": {
    "de~draft": "Bild folgt"
   },
+  "landing.concert": {
+   "de~draft": "Neujahrskonzert {year}"
+  },
+  "landing.conducted": {
+   "de~draft": "Dirigierte {years}"
+  },
+  "landing.conducts": {
+   "de~draft": "Dirigiert {years}"
+  },
+  "landing.hearing": {
+   "de~draft": "Sie hören gerade:"
+  },
+  "landing.hook": {
+   "de~draft": "Hören Sie sich durch die Geschichte der berühmtesten Konzerte Wiens."
+  },
+  "landing.performed": {
+   "de~draft": "Unter der Leitung von:"
+  },
   "language.choose": {
    "de~draft": "Sprache wählen"
   },

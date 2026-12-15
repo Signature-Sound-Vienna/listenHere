@@ -68,6 +68,19 @@ const CATALOGUE = {
   "attract.fwf": {
     en: "A science communication project funded by the Austrian Science Fund (FWF): https://doi.org/10.55776/SCP1556025",
   },
+  // The landing page (?landing=page, landing.js; 2026-12-14). The hook is a DRAFT
+  // for the museum and Chanda to correct (user, 2026-12-14). {years} is a list of
+  // years and ranges ("1955–1979", "1988, 1991"); "conducts" is for a concert
+  // still to come (Sokhiev, 2027).
+  "landing.hook": { en: "Explore the music and the history of Vienna's most famous concerts." },
+  // While music plays, the sheet says what is heard (user, 2026-12-15): two small
+  // headings, over the piece and over the conductor's portrait, and under the
+  // portrait the concert's year.
+  "landing.hearing": { en: "You are now hearing:" },
+  "landing.performed": { en: "Performed by:" },
+  "landing.concert": { en: "New Year's Concert {year}" },
+  "landing.conducted": { en: "Conducted {years}" },
+  "landing.conducts": { en: "Conducts {years}" },
   "listen.nowPlaying": { en: "Now playing" },
   "listen.tapToListen": { en: "Tap a recording to hear it" },
   // PROVISIONAL wording, to be settled by the user testing in Oct/Nov 2026.

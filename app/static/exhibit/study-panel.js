@@ -22,6 +22,7 @@
 // `index`).
 
 import { DEFAULTS } from "./config.js";
+import { STUDY_PRESET } from "./staff-preset.js";
 import { languageCodes, languageInfo } from "./strings.js";
 
 /** A language row's chip: its endonym and, for a language not yet published, its status. */
@@ -163,6 +164,13 @@ const TABS = [
         options: ["band", "repeat"],
         hint:
           "A conductor's run of several years on the year timeline. band (default): one band over the run's years, its name pinned while the decades slide. repeat: no bands; every year shows its conductor's own medallion and name, as a single year does. ?timelineRuns=repeat.",
+      },
+      {
+        key: "landing",
+        label: "Landing page",
+        options: ["off", "page"],
+        hint:
+          "off (shipped): no landing. page: a sparse white sheet over each half (title, one sentence, a cycling conductor medallion, one tap target), in place of the attract band. A half untouched for the attract window (attractAfterIdleMs; 3 min if the loop is off) is tidied and its sheet returns. ?landing=page.",
       },
       {
         key: "uiScale",
@@ -414,6 +422,20 @@ const TABS = [
           "Reload the page in the silence: invisible, it flushes anything an eight-hour day accumulates, and it is how the pieces cycle. The leader reloads at the midpoint and the other window later, so the room's worker always keeps a window. Needs the kiosk browser's autoplay policy opened, or the loop resumes as “tap to start”.",
       },
       {
+        key: "attractSwitch",
+        label: "Switches recording",
+        options: ["annotations", "often"],
+        hint:
+          "annotations: at each shown annotation's moment, to the recording it speaks of. often: every 10 to 15 seconds, on section boundaries where the pace allows, and only among recordings of the New Year's Concerts, so the landing page always has a portrait and a concert year.",
+      },
+      {
+        key: "attractFadeMs",
+        label: "Fade at switches (ms)",
+        options: [0, 200, 400, 800],
+        hint:
+          "A crossfade at the switches the loop makes by itself; it is over by the moment the new section starts. 0 is a cut. A tapped switch has its own fade, under Fade at tapped switches.",
+      },
+      {
         key: "attractAudience",
         label: "Annotations shown",
         options: ["cycle", "kids", "adults", "expert"],
@@ -503,6 +525,13 @@ const TABS = [
         label: "Switch cue",
         options: ["off", "arrow"],
         hint: "A switch this side did not make — the other side's, or the attract loop's — drawn as a looping arrow from the old strip to the new one at the moment it happens, on every viewport but the taker's (alpha-tester feedback, 2026-09-10).",
+      },
+      {
+        key: "switchFadeMs",
+        label: "Fade at tapped switches (ms)",
+        options: [0, 60, 120, 250],
+        hint:
+          "A very short crossfade when a visitor switches recording; 0 is a cut, which leaves a tiny gap while the new recording starts. The attract loop's own switches have their own fade, on the Attract tab.",
       },
       {
         key: "arbiter",
@@ -750,91 +779,6 @@ const TABS = [
     ],
   },
 ];
-
-// THE STAFF DEBUG PRESET (user, 2026-08-25): what the footer's "Defaults"
-// button resets the URL to — the most convenient configuration to debug with
-// right now. These are NOT the shipped defaults: DEFAULTS (config.js) stays
-// the A/B baseline and the • markers keep pointing at it; every parameter and
-// value stays selectable. Update this object as debugging tastes change.
-const STUDY_PRESET = {
-  focus: "playhead",
-  studyPanel: true,
-  sideSlot: "annotations",
-  detailFade: "auto",
-  stageRotation: 90,
-  zoomControls: false,
-  bandOrientation: "mirrored",
-  // The band as the interface (plan §11(f); user, 2026-09-03): the staff see the
-  // explorers — and the AI-disclosure sentence at their foot — through the
-  // tappable facts, wearing the shimmer cue. Needs the mirrored band above.
-  bandTap: "shimmer",
-  // The salon ground (user, 2026-11-17), succeeding parchment (2026-09-03):
-  // the room's cobalt, brass, and honey wood, after the museum's feedback.
-  theme: "salon",
-  // The attract loop (user, 2026-09-07; one per-screen timer since 2026-09-16):
-  // a screen untouched for 3 min; the shipped default stays 0 until release.
-  attractAfterIdleMs: 180000,
-  // Two screens of one PC share the speakers: the loop's muted mirror and the
-  // tap hand-off (ruling R7) ride on the broadcast arbiter (2026-09-10).
-  arbiter: "broadcast",
-  // The room machine (2026-09-11): every window mirrors the audible one, band
-  // or no band. Each window's URL adds its own `screen=`; the reset keeps it.
-  room: "shared",
-  // The switch cue (alpha-tester feedback, 2026-09-10).
-  switchCue: "arrow",
-  annotationColors: "theme",
-  // For the museum session of 2026-12-10 (user): the split layout, the quiz
-  // answers behind pull-tabs, the ribbon first (form labels only: the playing
-  // theme's pill was taken out again the same day), and the tour's
-  // hand-drawn loop.
-  explorers: "zone",
-  reveal: "peel",
-  ribbon: "first",
-  tourStyle: "loop",
-  // The audible strip glows (user, 2026-12-10).
-  activeStrip: "glow",
-  // The strap under the explorer zone, a sheet laid over it (user, 2026-12-10:
-  // "That's better. Add to preset for now").
-  strapUnder: "zone",
-  // A lower zone, so the glass's hook fits a 1080 x 1008 half (user, 2026-12-10).
-  zoneHeight: 330,
-  // The visitor's language picker, with the German drafts showing so it has two
-  // languages to offer (user, 2026-12-10: "Language selection into study defaults").
-  langPicker: "globe",
-  i18nDrafts: true,
-  // The story as a spiral notepad in handwriting (user, 2026-12-10).
-  dykSkin: "coil",
-  dykFont: "hand",
-  // WHAT ALPHA TESTING HAS SETTLED ON (user, 2026-09-01). These four are no
-  // longer "convenient to debug with" — they are the variants that keep
-  // winning, so the button that resets the table now resets it to them:
-  //   request  — the turn policy testers prefer; it is also the only policy
-  //              under which the turn indicator means "allowed to play back"
-  //              rather than "chose what you are hearing".
-  //   direct   — a waveform tap taken literally on both axes, with the
-  //              aligned switch on the strap of medallion buttons.
-  //              REVERSED 2026-12-10 (user): a tap on a non-active waveform
-  //              now just switches, carrying the musical moment across
-  //              ("aligned"); the strap stays on regardless.
-  //   glass    — the visitor's own listening marker on its hook.
-  // (sideSlot: "annotations" above is the fourth, and it predates them.)
-  turnPolicy: "request",
-  tapMode: "aligned",
-  // The faces whatever the tap mode (alpha testing, user, 2026-09-22).
-  strap: "on",
-  marker: "glass",
-  // The tour (roadmap 27, 2026-09-23): the arrival walkthrough AND the "?"
-  // buttons, so the staff table shows both entries; the attention style stays
-  // the default until the A/B says otherwise.
-  tour: "both",
-  audienceAll: true,
-  pinExpiry: "auto",
-  // The warm-kiosk experience asked for on the iPad (2026-08-26): everything
-  // fetched at boot, all eight players kept once built, no "Loading…" flash.
-  preload: "on",
-  playerCache: 8,
-  loadingGrace: 500,
-};
 
 // PANEL STATE LIVES IN localStorage, NEVER IN THE URL — the URL is reserved
 // for parameter selections (the configuration), while whether the panel is

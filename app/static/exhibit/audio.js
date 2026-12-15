@@ -43,6 +43,18 @@ const PLAYER_CACHE = 2;
 // run before reporting the autoplay refusal (see _awaitRunning). Paid only when
 // the context is not running, i.e. exactly in the refused case.
 const RUNNING_WAIT_MS = 1000;
+// Where the browser SAYS this page may sound (navigator.getAutoplayPolicy, so far
+// Firefox's), a context still suspended is only a slow output — a Bluetooth
+// speaker waking up — and giving up after a second would take it for a refusal.
+const ALLOWED_WAIT_MS = 10000;
+
+// What a start costs before the first sample sounds (one chunk to decode, and
+// the player's scheduling margin): a crossfade aims the incoming recording this
+// far ahead, so the two are at the same musical moment while both are heard.
+// A first guess, then the last start's own figure.
+const START_LAG_S = 0.06;
+const START_LAG_MAX_S = 0.4;
+const START_POLL_MS = 8;
 
 export class Transport {
   /**
@@ -77,6 +89,9 @@ export class Transport {
     // window, so a tap can unmute into a running performance. A transport fact,
     // not a player's: a player built later inherits it.
     this._muted = false;
+    // A crossfade's other half: the recording still sounding while it fades out.
+    this._outgoing = null; // {player, timer}
+    this._startLag = START_LAG_S;
 
     this.activeFile = null;
     /** Time in the ACTIVE file's timeline. Authoritative while nothing plays. */
@@ -132,6 +147,7 @@ export class Transport {
     muted = Boolean(muted);
     if (this._muted === muted) return;
     this._muted = muted;
+    this._endOutgoing();
     const active = this.activeFile ? this._players.get(this.activeFile) : null;
     for (const p of this._players.values()) {
       setLevel(p, this._ctx, muted ? 0 : 1, p === active ? fadeMs : 0);
@@ -155,8 +171,12 @@ export class Transport {
    *   the current musical moment across", which is what a tap on another strip
    *   means; supplied means the visitor tapped a place, so it is taken literally.
    * @param {boolean} [play=true]
+   * @param {{fadeMs?: number}} [opts]  crossfade from what is playing, over this
+   *   long (?switchFadeMs at a tap, ?attractFadeMs at the attract loop's own
+   *   switches). Only to a recording already here: while one is still being
+   *   fetched the old one must not play on as if the switch had not been heard.
    */
-  async select(file, time, play = true) {
+  async select(file, time, play = true, { fadeMs = 0 } = {}) {
     if (!this._audio[file]) {
       console.warn(`exhibit transport: no audio for "${file}"`);
       return;
@@ -167,7 +187,12 @@ export class Transport {
         : this._carryOver(file);
 
     const previous = this.activeFile;
-    if (previous && previous !== file) this._pause(previous);
+    this._endOutgoing();
+    const fading =
+      fadeMs > 0 && play && !this._muted && (this._players.has(file) || this._bytes.has(file)) && previous && previous !== file && this.playing &&
+      !!this._players.get(previous).getGainNode?.();
+    if (fading) this._outgoing = { player: this._players.get(previous), timer: 0 };
+    else if (previous && previous !== file) this._pause(previous);
     this.activeFile = file;
     this._time = Math.max(0, Math.min(this._durations[file] ?? at, at));
     this._emit();
@@ -177,6 +202,7 @@ export class Transport {
       player = await this._playerFor(file);
     } catch (e) {
       console.warn(`exhibit transport: ${file} failed to load`, e);
+      if (this.activeFile === file) this._endOutgoing();
       this._emit();
       return;
     }
@@ -185,6 +211,11 @@ export class Transport {
     // would finish afterwards and start playing the recording nobody asked for.
     if (this.activeFile !== file) return;
 
+    if (fading && this._outgoing) {
+      await this._crossfade(player, file, previous, Number.isFinite(time) ? time : null, fadeMs / 1000);
+      return;
+    }
+    setLevel(player, this._ctx, this._muted ? 0 : 1); // a crossfade cut short may have left it low
     player.currentTime = this._time;
     if (play) {
       await player.play();
@@ -192,6 +223,72 @@ export class Transport {
       this._startTicking();
     }
     this._emit();
+  }
+
+  /**
+   * Bring `player` in under the outgoing recording and trade their levels. The
+   * outgoing one has played on while the incoming was made ready, so the moment
+   * is taken from it afresh, plus what a start costs (START_LAG_S).
+   */
+  async _crossfade(player, file, previous, time, fadeS) {
+    const out = this._outgoing;
+    const from = out.player;
+    const carried = () => this._project(from.currentTime + this._startLag, previous, file);
+    const target = time ?? carried();
+    const at = Number.isFinite(target) ? target : this._time;
+    setLevel(player, this._ctx, 0);
+    this._time = Math.max(0, Math.min(this._durations[file] ?? at, at));
+    player.currentTime = this._time;
+    const asked = this._ctx.currentTime;
+    await player.play();
+    this._startTicking();
+    this._emit();
+    // Until its first sample the player reports where it will start.
+    const begin = this._time;
+    while (this._outgoing === out && player.currentTime <= begin && this._ctx.currentTime - asked < 1.5) {
+      await new Promise((r) => setTimeout(r, START_POLL_MS));
+    }
+    if (this._outgoing !== out) return; // a tap, a pause, or a mute took over meanwhile
+    const lag = this._ctx.currentTime - asked - (player.currentTime - begin);
+    this._startLag = Math.max(0, Math.min(START_LAG_MAX_S, lag));
+    fadeLevel(player, this._ctx, 1, fadeS);
+    fadeLevel(from, this._ctx, 0, fadeS);
+    out.timer = setTimeout(() => this._outgoing === out && this._endOutgoing(), fadeS * 1000 + 50);
+  }
+
+  /** The faded-out recording stops, its level restored for the next time it is chosen. */
+  _endOutgoing() {
+    const out = this._outgoing;
+    if (!out) return;
+    this._outgoing = null;
+    clearTimeout(out.timer);
+    out.player.pause();
+    setLevel(out.player, this._ctx, this._muted ? 0 : 1);
+  }
+
+  /** Mid-crossfade, somebody pauses or seeks: the incoming recording is what they mean, at full level. */
+  _cutFade() {
+    if (!this._outgoing) return;
+    this._endOutgoing();
+    const p = this._players.get(this.activeFile);
+    if (p) setLevel(p, this._ctx, this._muted ? 0 : 1);
+  }
+
+  /**
+   * Build a recording's player ahead of its switch, so a crossfade never waits
+   * for a decoder with the old recording running past its moment.
+   */
+  async prepare(file) {
+    if (!this._audio[file] || this._players.has(file)) return;
+    await this._playerFor(file).catch(() => {}); // the switch itself reports a failure
+  }
+
+  /**
+   * Playing AND heard: while a context waits for permission or for its output,
+   * `playing` is already true though nothing sounds (see _awaitRunning).
+   */
+  get sounding() {
+    return this.playing && (!this._ctx || this._ctx.state === "running");
   }
 
   /**
@@ -211,6 +308,9 @@ export class Transport {
   async _awaitRunning(file, timeoutMs = RUNNING_WAIT_MS) {
     const ctx = this._ctx;
     if (!ctx || ctx.state === "running" || ctx.state === "closed") return;
+    if (navigator.getAutoplayPolicy?.("audiocontext") === "allowed") {
+      timeoutMs = Math.max(timeoutMs, ALLOWED_WAIT_MS);
+    }
     const running = await new Promise((resolve) => {
       let timer = 0;
       const done = (ok) => {
@@ -265,6 +365,7 @@ export class Transport {
   }
 
   pause() {
+    this._cutFade();
     if (this.activeFile) this._pause(this.activeFile);
     this._stopTicking();
     this._emit();
@@ -273,6 +374,7 @@ export class Transport {
   /** Seek within the active recording, in its own timeline. */
   seek(time) {
     if (!this.activeFile) return;
+    this._cutFade();
     this._time = Math.max(0, Math.min(this._durations[this.activeFile], time));
     const p = this._players.get(this.activeFile);
     if (p) p.currentTime = this._time;
@@ -467,6 +569,21 @@ export class Transport {
       }
     }
   }
+}
+
+/**
+ * One side of a crossfade. Two performances do not add up like two copies of one
+ * sound, so the levels follow the equal-power curve (0.71 each at the middle,
+ * in two straight pieces) and the music does not dip between them.
+ */
+function fadeLevel(player, ctx, level, fadeS) {
+  const gain = player.getGainNode?.()?.gain;
+  if (!gain) return setLevel(player, ctx, level);
+  const now = ctx.currentTime;
+  gain.cancelScheduledValues(now);
+  gain.setValueAtTime(1 - level, now);
+  gain.linearRampToValueAtTime(Math.SQRT1_2, now + fadeS / 2);
+  gain.linearRampToValueAtTime(level, now + fadeS);
 }
 
 /**

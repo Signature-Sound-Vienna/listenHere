@@ -99,6 +99,9 @@ html, body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
            env(safe-area-inset-bottom) env(safe-area-inset-left);
   gap: 0;
+  /* The band's shimmer circles the two outermost portraits and pokes past the
+   * edge: without this the upright page scrolls sideways under a finger. */
+  overflow-x: clip;
 }
 
 /* "horizontal" splits the portrait screen into stacked landscape halves — the

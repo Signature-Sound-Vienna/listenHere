@@ -62,6 +62,7 @@
 //
 // OFF unless configured: with attractAfterIdleMs 0 main.js never creates this.
 
+import { planSwitches, playsPassage, switchOrder } from "./attract-switches.js";
 import { langAttrs, t, translate } from "./strings.js";
 
 const RESUME_KEY = "lh-exhibit-attract-resume";
@@ -74,6 +75,7 @@ const RELOAD_AT_LEADER = 0.5;
 const RELOAD_AT_FOLLOWER = 0.75;
 const HELLO_MS = 5000;   // presence heartbeat
 const PEER_TTL_MS = 15000; // a peer silent this long has closed or crashed
+const APPLAUSE_MAX_S = 12; // ?attractSwitch=often: the longest tail a pass may end on
 const EVAL_MS = 1000;    // how often the idle rule is evaluated
 const AUDIENCE_ORDER = ["kids", "adults", "expert"];
 // The marks are drawn MONOCHROME (user, 2026-09-08): each artwork is a CSS mask over
@@ -88,7 +90,7 @@ const AUDIENCE_ORDER = ["kids", "adults", "expert"];
 // is the file's, whose ink sits inside a ~5% margin, close enough to the others'
 // trim that it needs no crop. If a vector ever arrives, swap the file and the
 // ratio and nothing else changes.
-const LOGOS = {
+export const LOGOS = {
   de: [
     { src: "logos/iwk-de.svg", ratio: 602 / 118, scale: 0.85, name: "Institut für musikalische Akustik – Wiener Klangstil" },
     { src: "logos/mdw-de.svg", ratio: 90.57 / 70.5, name: "mdw – Universität für Musik und darstellende Kunst Wien" },
@@ -115,6 +117,7 @@ const LOGOS = {
  * @param {HTMLElement} opts.bandEl     the middle band the attract band is centred on
  * @param {(file: string, time: number) => number} opts.ixFor   align-core: alignment index of a moment
  * @param {(file: string, ix: number) => number} opts.timeFor   align-core: a moment of an index
+ * @param {string[]} [opts.concertFiles]   the piece's New Year's Concert recordings (?attractSwitch=often)
  * @param {() => void} opts.sweep       main.js: tidy every viewport and reset the turn machine
  * @param {(url: string) => void} [opts.reload]   the page reload (a seam for tests)
  * @param {() => number} [opts.now]
@@ -130,6 +133,7 @@ export function createAttractLoop({
   bandEl,
   ixFor,
   timeFor,
+  concertFiles = [],
   sweep,
   reload = (url) => location.replace(url),
   now = () => Date.now(),
@@ -137,6 +141,15 @@ export function createAttractLoop({
   const idleMs = Math.max(0, Number(config.attractAfterIdleMs) || 0);
   const gapMs = Math.max(0, Number(config.attractGapMs) || 0);
   const language = viewports[0]?.language ?? "en";
+  // ?attractSwitch=often needs at least two concerts to move between; a piece
+  // without them keeps the annotations' switch points.
+  const often = config.attractSwitch === "often" && concertFiles.length > 1;
+
+  // The loop's own switches crossfade (?attractFadeMs), and begin early by as
+  // much: they fall on section starts, and a fade still running there would
+  // swallow the first note of the new section.
+  const fadeMs = Math.max(0, Number(config.attractFadeMs) || 0);
+  const PREPARE_S = 5; // the next recording is made ready this long before its switch
 
   // ---- state ----------------------------------------------------------------
   let phase = "idle-wait"; // "idle-wait" | "rest" | "attract" | "gap" | "locked"
@@ -152,8 +165,15 @@ export function createAttractLoop({
   let reloadAt = null;     // when this window will reload in the gap (attractReload)
   let resumed = false;
   let resumedFrom = null;  // "room" (the worker's welcome snapshot) | "storage" (the sessionStorage record) | null
+  let prepared = null;     // the step whose recording has been made ready
+  let fromIx = 0;          // where the pass began (the top, or a take-over's playhead)
+  let refused = false;     // the browser would not play before a first tap (lock)
   let takenOver = false;   // this pass carried on from a playing table (the take-over)
-  let lastLocal = now();   // this SCREEN's latest touch — the one timer's origin
+  // Under the landing page (landing.js) a screen that has just loaded is on its
+  // landing, touched by nobody: its window counts as already past, so the loop
+  // plays from the load instead of after one idle window (user, 2026-12-15).
+  const onLanding = config.landing === "page";
+  let lastLocal = onLanding ? now() - idleMs : now(); // this SCREEN's latest touch — the one timer's origin
   let lastFile = null;
 
   // ---- the room --------------------------------------------------------------
@@ -224,7 +244,10 @@ export function createAttractLoop({
   const evalTimer = setInterval(() => {
     if (phase === "idle-wait") {
       // This screen's own window: untouched for T, band up and the table swept,
-      // whatever plays — the room then says what happens under the band.
+      // whatever plays — the room then says what happens under the band. A window
+      // starting on its landing waits for the worker's welcome first: the room may
+      // be in a gap to join, and no verdict can be read before it.
+      if (onLanding && room.worker && !room.snapshot) return;
       if (idleMs && now() - lastLocal >= idleMs) raise();
     } else if (phase === "rest") {
       // The other screen has gone quiet too: the room is idle, the loop's.
@@ -404,6 +427,22 @@ export function createAttractLoop({
     return out;
   }
 
+  /** ?attractSwitch=often: the pass's switch points from `fromIx`, starting on `file`. */
+  function buildFrequentSteps(fromIx, file) {
+    const plan = planSwitches({ files: concertFiles, grids: exhibit.grids, sections: exhibit.sections, fromIx });
+    // A take-over of a recording that is not a concert's leaves it at once, at
+    // the same musical moment.
+    if (!concertFiles.includes(file)) plan.unshift({ ix: fromIx, boundary: false });
+    // The last turn goes to a recording that stops soon after the music does: some
+    // run on into most of a minute of applause, with nothing left to switch to.
+    const applause = (f) => exhibit.durations[f] - exhibit.grids[f].at(-1);
+    const files = switchOrder(concertFiles, plan.length, file, {
+      fits: (f, i) =>
+        plan[i + 1] ? playsPassage(exhibit.grids[f], plan[i].ix, plan[i + 1].ix) : applause(f) <= APPLAUSE_MAX_S,
+    });
+    return plan.map((p, i) => ({ ...p, file: files[i], id: null }));
+  }
+
   /**
    * This screen's idle window has passed (or force()): its own table is swept
    * and its band goes up; the room decides what plays under it.
@@ -455,28 +494,37 @@ export function createAttractLoop({
     // The audience stays as the last visitor left it; the pass's switch points
     // are its annotations still ahead of the playhead.
     audience = store.get(viewports[0]?.index ?? 0) ?? null;
-    steps = buildSteps(audience);
     const file = transport.activeFile;
     const here = file ? ixFor(file, transport.time) : -Infinity;
     pointer = 0;
-    while (pointer < steps.length && steps[pointer].ix <= here) pointer++;
+    fromIx = Math.max(0, here);
+    if (often && file) {
+      steps = buildFrequentSteps(here, file);
+    } else {
+      steps = buildSteps(audience);
+      while (pointer < steps.length && steps[pointer].ix <= here) pointer++;
+    }
     started = true;
     lastFile = file;
     presence.announce(); // tell the other screen the speakers are taken
   }
 
+  /** What a pass opens with. */
+  const firstFile = () => (often ? switchOrder(concertFiles, 1)[0] : exhibit.order[0]);
+
   function runPass() {
     audience = audienceFor(passCount);
     if (audience) for (const vp of viewports) store.set(vp.index, audience);
-    steps = buildSteps(audience);
+    const first = firstFile();
+    steps = often ? buildFrequentSteps(0, first) : buildSteps(audience);
     pointer = 0;
+    fromIx = 0;
     started = false;
     lastFile = null;
     // A leader that was mirroring the last visitor's table plays its own pass
     // out loud: this is the one place the loop itself unmutes.
     room.stopMirror();
     transport.setMuted(false);
-    const first = exhibit.order[0];
     if (!first) return;
     passPending = true;
     transport.select(first, 0).then(
@@ -496,12 +544,19 @@ export function createAttractLoop({
 
   function followPass(state) {
     if (!state.file) return;
-    const ix = ixFor(state.file, state.time);
+    const lead = fadeMs && state.playing ? fadeMs / 1000 + 0.2 : 0; // 0.2: what a start costs, and a margin
+    const ix = ixFor(state.file, state.time + lead);
+    const next = steps[pointer];
+    if (fadeMs && next && next !== prepared && next.file !== state.file &&
+        timeFor(state.file, next.ix) - state.time < PREPARE_S) {
+      prepared = next;
+      transport.prepare(next.file);
+    }
     let fired = null;
     while (pointer < steps.length && steps[pointer].ix <= ix) fired = steps[pointer++];
     if (fired && fired.file !== state.file && exhibit.audio[fired.file]) {
       // The table's signature move: the same musical moment, another recording.
-      transport.select(fired.file).catch((e) => lock(e));
+      transport.select(fired.file, undefined, true, { fadeMs }).catch((e) => lock(e));
       lastFile = fired.file;
       return;
     }
@@ -576,6 +631,7 @@ export function createAttractLoop({
     if (phase === "idle-wait" && !bandUp) return;
     console.warn("exhibit attract: playback refused — waiting for the first touch", err?.name || err);
     phase = "locked";
+    refused = true;
     started = false;
     room.stopMirror();
     clearTimeout(gapTimer);
@@ -687,6 +743,36 @@ export function createAttractLoop({
     /** Start now, whatever the clocks say (tests, and the study panel's demo button): the room counts as idle. */
     force() {
       if (phase === "idle-wait") raise(true);
+    },
+    /**
+     * How much of its turn the recording now playing has had, 0 to 1: from the
+     * switch that brought it to the one that will take it away (the end, for the
+     * last). Null when this window schedules no switch — between passes, with a
+     * visitor in, or mirroring the other screen's pass.
+     */
+    turnProgress() {
+      const file = transport.activeFile;
+      if (phase !== "attract" || !started || room.mirroring || !file || !steps.length) return null;
+      const a = timeFor(file, steps[pointer - 1]?.ix ?? fromIx);
+      const b = steps[pointer] ? timeFor(file, steps[pointer].ix) : exhibit.grids[file].at(-1);
+      return b > a ? Math.max(0, Math.min(1, (transport.time - a) / (b - a))) : null;
+    },
+    /**
+     * The landing page's first tap, where the browser had refused to play
+     * without one (user, 2026-12-15): the music that should have been running
+     * starts now. The sheet still down (a language tap) → the pass itself; a
+     * visitor walking in → its opening recording, with nothing scheduled.
+     * Call it from a CLICK, which every browser takes as the activation.
+     */
+    playAfterRefusal() {
+      if (!refused || transport.playing) return;
+      refused = false;
+      if (phase === "locked") {
+        phase = "attract";
+        runPass();
+      } else if (firstFile()) {
+        transport.select(firstFile(), 0).catch((e) => console.warn("exhibit attract: still refused", e?.name || e));
+      }
     },
     /** Register an interaction without a pointer event (tests): the room's touch, hand-off included. */
     touch: room.touch,

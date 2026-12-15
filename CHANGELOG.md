@@ -22,6 +22,16 @@
 * `?ringAfterMs` (opt-in, study panel Misc tab; 0 by default): for a tapped annotation, the "Keep reading…" ring never shows before the text has been up that long, and its expiry moves out so the ring still runs 4 s. Text that playback brought up keeps its ring, counting down to the next annotation.
 * `?timelineRuns=repeat` (opt-in, study panel Layout tab): the year timeline draws no band over a conductor's run of several years (Boskovsky 1955–79, Maazel 1980–86); every year shows its conductor's own medallion and name.
 * Testing: new 37.36 and 37.37; spec 37: 37 passed in each browser.
+* `?landing=page` (opt-in, study panel Layout tab): a sparse white landing page over each half, in place of the attract band: the concert series as the headline, one sentence, a conductor's medallion, one tap target, the logos, and the language row. A half untouched for `attractAfterIdleMs` is tidied and returns to it by itself.
+* The attract loop plays under the landing page from the load; the middle band's space stays blank until one half is in use. Each sheet names the piece and its section and subsection, then the conductor being heard, with the concert's year; in silence the medallion cycles through the conductors with the years they conducted.
+* Each change of recording shows on the landing page: a ring round the medallion fills towards it, then the medallion turns over to the next conductor.
+* A first tap anywhere on the landing page or the blank band enters without pausing or moving the music; a language tap leaves the loop running. Where the browser refuses sound before a tap (Firefox's default), that tap starts it.
+* `?attractSwitch=often` (opt-in, study panel): the attract loop changes recording every 10 to 15 seconds, on section boundaries where the pace allows, among the piece's New Year's Concert recordings only, and never into a passage a recording cuts.
+* `?attractFadeMs` (opt-in, study panel; 400 in the staff preset): the attract loop's own switches crossfade, over before the new section starts. `?switchFadeMs` (opt-in, study panel; 120 in the staff preset): a tapped switch crossfades very briefly, which closes the gap of 30–190 ms a cut leaves.
+* Under the landing page, concert recordings missing from the metadata sidecar (2003, 2005, 2012, 2016, and 2021) take their conductor, year, and portrait from the concerts sidecar.
+* Opened with no settings (`/exhibit`), the exhibit starts from the staff preset, which now includes the landing page, `attractSwitch=often`, the three pieces in turn (`attractPieces`), `chipTap=jump`, `ringAfterMs=8000`, and `timelineRuns=repeat`; a portrait window is not turned again (`stageRotation=0`). Any parameter except `screen` and `boost` keeps the address as written, over the shipped defaults.
+* Fix: with `?bandTap=shimmer` on an upright screen, the shimmer poked past the edge and the page could be dragged sideways.
+* Testing: new 35.34 and spec 66.
 * `?stripLabel=plate` (opt-in, study panel Layout tab): the strip caption in a semibold sans on a plate of the strip's ground, so ribbon blocks and waveform ink never cross it; `?stripLabelSize` sets its size (13 px default).
 
 ### 0.140.0 -- The exhibit's German content

@@ -182,6 +182,7 @@ function buildScreen(root) {
       : config.middleBandHeight;
   root.style.setProperty("--middle-band-height", bandHeight + "px");
   root.dataset.split = config.splitOrientation;
+  if (config.tourCard === "light") root.dataset.tourCard = "light";
   // The uniform screen scale (config.js uiScale; exhibit.css #screen[data-ui-scale]).
   const uiScale = Number(config.uiScale) || 1;
   if (uiScale !== 1 && uiScale > 0.3 && uiScale <= 2) {

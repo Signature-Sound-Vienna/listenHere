@@ -17,6 +17,8 @@ import { test, expect, type Page } from '@playwright/test';
 //      and a step whose target is not on this table is skipped, not shown.
 //   5. A stalled step folds the tour away after ?tourIdleMs.
 //   6. TWO ATTENTION STYLES (?tourStyle=mask|ring), and reduced motion.
+//   7. THE LIGHT POPUP (?tourCard=light): the same near-white card in every theme;
+//      without it the card wears the theme's panel colours.
 // ---------------------------------------------------------------------------
 
 async function boot(page: Page, qs = 'debug=1') {
@@ -305,6 +307,25 @@ test.describe('50 — the tour', () => {
       await page.click('.vp[data-viewport="0"] .tour-next');
       expect(await step(page, 0)).toBe('switch');
     });
+  });
+
+  test('50.11 ?tourCard=light gives one near-white card with dark ink in dark and light themes; the default follows the theme', async ({
+    page,
+  }) => {
+    const card = async (qs: string) => {
+      await boot(page, `debug=1&tour=both&${qs}`);
+      await page.evaluate(() => (window as any)._exhibitTest.tour(0).start('listening'));
+      await expect(page.locator('.vp[data-viewport="0"] .tour-card')).toBeVisible();
+      return page.evaluate(() => {
+        const c = document.querySelector('.vp[data-viewport="0"] .tour-card')!;
+        const next = getComputedStyle(c.querySelector('.tour-next')!);
+        return [getComputedStyle(c).backgroundColor, getComputedStyle(c).color, next.backgroundColor];
+      });
+    };
+    const light = ['rgb(252, 251, 247)', 'rgb(15, 31, 74)', 'rgb(15, 31, 74)'];
+    expect(await card('theme=salon&tourCard=light')).toEqual(light);
+    expect(await card('theme=parchment&tourCard=light')).toEqual(light);
+    expect((await card('theme=salon'))[0]).not.toBe(light[0]);
   });
 
   test('50.8 the explorer overlay carries its own "?" that runs the exploring fragment', async ({ page }) => {

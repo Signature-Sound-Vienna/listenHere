@@ -571,6 +571,13 @@ const TABS = [
         hint:
           "How a step points at its target, an A/B: mask dims everything but the target; loop is a hand-drawn loop round it in the switch cue's line — it draws itself once and a sixth round, stays a few seconds, redraws, and undraws before the next one draws.",
       },
+      {
+        key: "tourCard",
+        label: "Tour popup",
+        options: ["theme", "light"],
+        hint:
+          "The tour's popup. Theme wears the palette's own panel colours; light is the landing page's look, a near-white sheet with cobalt ink and brass, so it stands off a dark table.",
+      },
       // Chanda's demo feedback (2026-09-01): the per-recording notes were
       // authored, shipped in the payload, and rendered nowhere.
       {

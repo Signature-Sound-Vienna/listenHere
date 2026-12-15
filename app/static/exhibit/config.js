@@ -707,6 +707,10 @@ const DEFAULTS = {
   // line — drawing itself once and a sixth round, staying, redrawing, and
   // undrawing before the next step's loop draws (user, 2026-09-23).
   tourStyle: "mask",
+  // The tour's popup: "theme" wears the palette's panel colours; "light" is the
+  // landing page's look, a near-white sheet with cobalt ink and brass, the same in
+  // every theme, so it lifts off a dark table (user, 2026-12-16).
+  tourCard: "theme",
   // A step with no progress for this long folds the tour away quietly. 0 =
   // never; the attract loop's own idle timer is separate and untouched.
   tourIdleMs: 45000,

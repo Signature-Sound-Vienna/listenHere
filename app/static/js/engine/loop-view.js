@@ -11,9 +11,8 @@
 //    end of the band to move that end. A press without a drag is an ordinary
 //    click there (the waveform becomes current and seeks to it).
 //  - See: a band across every waveform, each mapped through its own grid.
-//    There is no "off" state here (the user, 2026-12-07): a loop is there or
-//    it is not. (Correction mode keeps its own L on/off; a loop it turned off
-//    is not shown here.)
+//    There is no "off" state (the user, 2026-12-07): a loop is there or it
+//    is not. Correction mode behaves the same (0.175.0).
 //  - L (the user's design, 2026-12-07): the first L starts playback if it is
 //    not running and the loop GROWS from the playhead; the second sets it and
 //    jumps back to its start, looping on; a further L starts a new one from
@@ -41,7 +40,21 @@ import {
 import { waveformViews } from "./waveform-view.js";
 import { getZoomedWidth } from "./zoom-scroll.js";
 import { refTimeToFile, fileTimeToRef } from "./align-core.js";
-import { getLoop, activeLoop, setLoop, clearLoop, onLoopChange } from "./loop-region.js";
+import {
+  getLoop,
+  activeLoop,
+  setLoop,
+  clearLoop,
+  onLoopChange,
+  isLoopGrowing,
+  loopState,
+  startGrowing,
+  growTo,
+  seekWhileGrowing,
+  finishGrowing,
+} from "./loop-region.js";
+
+export { isLoopGrowing, loopState };
 
 /** Each end plays this much before its boundary, as in correction mode. */
 const LOOP_LEAD_SEC = 0.03;
@@ -125,8 +138,7 @@ export function drawLoopOn(file) {
   if (!inner) return;
   _ensureRuler(file, inner);
   let band = inner.querySelector(":scope > .wf-loop-band");
-  const L = activeLoop(); // no "off" state here: an off loop is not shown
-  const span = _loopOnFile(file, L);
+  const span = _loopOnFile(file, getLoop()); // growing or set
   const g = _geom(file);
   if (!span || !g) {
     band?.remove();
@@ -153,7 +165,7 @@ export function drawLoopOn(file) {
   const x1 = (span.t1 / g.dur) * g.fullW;
   band.style.left = `${x0}px`;
   band.style.width = `${Math.max(1, x1 - x0)}px`;
-  band.classList.toggle("wf-loop-growing", !!_accum);
+  band.classList.toggle("wf-loop-growing", isLoopGrowing());
 }
 
 /** Draw the loop on every built waveform. */
@@ -182,10 +194,8 @@ function _onRulerDown(e, file, ruler) {
   e.stopPropagation();
   const g = _geom(file);
   if (!g) return;
-  if (_accum) {
-    _accum = null; // a ruler press takes over from a loop growing under L
-    _notifyLoopState();
-  }
+  // A ruler press takes over from a loop growing under L.
+  if (isLoopGrowing()) clearLoop();
   // Near an end of the band: take that end; the other one stays.
   let other = null;
   const L = getLoop();
@@ -239,8 +249,7 @@ function _onRulerDown(e, file, ruler) {
  * still growing under L has none: a seek to its start would end it.
  */
 export function loopStartOn(file) {
-  if (_accum) return null;
-  const span = _loopOnFile(file, activeLoop());
+  const span = _loopOnFile(file, activeLoop()); // null while growing
   return span ? Math.max(0, span.t0 - LOOP_LEAD_SEC) : null;
 }
 
@@ -268,35 +277,18 @@ const _lastT = {};
  */
 export function noteLoopSeek(file) {
   delete _lastT[file];
-  if (!_accum || file !== currentAudioIx) return;
+  if (!isLoopGrowing() || file !== currentAudioIx) return;
   const ws = wavesurfers[file];
   if (!ws) return;
-  const nowRef = _fileToRef(file, ws.getCurrentTime());
-  if (nowRef < _accum.startRef - 1e-3) {
-    removeLoop();
-    return;
-  }
-  if (nowRef > _accum.startRef) setLoop(_accum.startRef, nowRef);
-  else clearLoop();
+  seekWhileGrowing(_fileToRef(file, ws.getCurrentTime()));
 }
 
 // ---------------------------------------------------------------------------
 // L: grow a loop from the playhead, then set it (the user's design, 2026-12-07)
 // ---------------------------------------------------------------------------
 
-/** A loop growing under L: its start in reference seconds; null otherwise. */
-let _accum = null;
-
-/** Whether a loop is growing under L (the first L pressed, not the second). */
-export function isLoopGrowing() {
-  return !!_accum;
-}
-
-/** The loop's state as L and the transport button see it. */
-export function loopState() {
-  if (_accum) return "growing";
-  return activeLoop() ? "set" : "none";
-}
+// The growing state is engine/loop-region.js's, shared with correction mode
+// (0.175.0): each view grows the loop from its own playhead.
 
 /**
  * The L key and the transport's loop button cycle through three states (the
@@ -317,39 +309,23 @@ export function loopKey() {
     return true;
   }
   if (state === "none") {
-    _accum = { startRef: _fileToRef(file, ws.getCurrentTime()) };
     _annLoop = null;
-    clearLoop();
-    _notifyLoopState();
+    startGrowing(_fileToRef(file, ws.getCurrentTime()));
     if (!ws.isPlaying()) {
       const r = ws.play();
       if (r && typeof r.catch === "function") r.catch(() => {});
     }
     return true;
   }
-  const startRef = _accum.startRef;
-  _accum = null;
-  const endRef = _fileToRef(file, ws.getCurrentTime());
   // Too short to play (L pressed twice in quick succession): no loop.
-  if (!(endRef - startRef >= LOOP_MIN_SEC)) {
-    clearLoop();
-    _notifyLoopState();
-    return true;
-  }
-  setLoop(startRef, endRef);
-  _notifyLoopState();
-  seekToLoopStart();
+  if (finishGrowing(_fileToRef(file, ws.getCurrentTime()), LOOP_MIN_SEC)) seekToLoopStart();
   return true;
 }
 
 /** Esc, the band's sign: remove the loop, growing or set. Returns whether
  *  there was one. */
 export function removeLoop() {
-  const had = !!_accum || !!getLoop();
-  _accum = null;
-  clearLoop();
-  _notifyLoopState();
-  return had;
+  return clearLoop();
 }
 
 /** The transport's loop button, kept to the state (none / growing / set). */
@@ -382,9 +358,8 @@ export function maybeWrapLoop(file) {
   const t = ws.getCurrentTime();
   const last = _lastT[file];
   _lastT[file] = t;
-  if (_accum) {
-    const nowRef = _fileToRef(file, t);
-    if (nowRef > _accum.startRef) setLoop(_accum.startRef, nowRef);
+  if (isLoopGrowing()) {
+    growTo(_fileToRef(file, t));
     return; // a growing loop never wraps
   }
   const L = activeLoop();
@@ -427,7 +402,6 @@ export function loopAnnotationOn(ann, file) {
   const r1 = _fileToRef(file, t1);
   // Recorded before setLoop, whose change listeners (the ribbon) ask at once.
   _annLoop = { annId: ann.id, t0: Math.min(r0, r1), t1: Math.max(r0, r1) };
-  _accum = null; // the card takes over from a loop growing under L
   setLoop(r0, r1);
   return { t0, t1 };
 }
@@ -436,16 +410,15 @@ export function loopAnnotationOn(ann, file) {
 let _annLoop = null; // { annId, t0, t1 } reference seconds
 
 /**
- * Whether the loop is `annId`'s: set from it, still on, and not moved since
- * (an end dragged, a new loop drawn, or L turning it off all end that).
+ * Whether the loop is `annId`'s: set from it and not moved since (an end
+ * dragged, a new loop drawn or grown, or the loop removed all end that).
  */
 export function isAnnotationLooped(annId) {
-  const L = getLoop();
+  const L = activeLoop();
   return (
     !!_annLoop &&
     _annLoop.annId === annId &&
     !!L &&
-    L.on &&
     Math.abs(L.t0 - _annLoop.t0) < 1e-6 &&
     Math.abs(L.t1 - _annLoop.t1) < 1e-6
   );

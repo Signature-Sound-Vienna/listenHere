@@ -1365,11 +1365,6 @@ details {
 #loop-btn[data-state="set"]:hover .loop-icon-strike {
   display: inline;
 }
-/* Correction mode gets the same loop later (its own session); until then
-   the button is the listening view's. */
-body.fix-mode-open #loop-btn {
-  display: none;
-}
 
 #mark[data-mode="remove"] {
   color: var(--color-danger-light, #fca5a5);
@@ -1781,10 +1776,12 @@ body.loop-drawing * {
 }
 /* Its sign as the transport button's while growing: amber, pulsing, no glow
    (the disc stays steady). Hover still shows the strike: a click removes it. */
-.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover) {
+.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover),
+.wf-loop-icon.loop-growing:not(:hover) {
   color: #fbbf24;
 }
-.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover) .loop-icon {
+.wf-loop-band.wf-loop-growing .wf-loop-icon:not(:hover) .loop-icon,
+.wf-loop-icon.loop-growing:not(:hover) .loop-icon {
   filter: none;
   animation: loop-btn-growing 1.1s ease-in-out infinite;
 }
@@ -8087,13 +8084,22 @@ body.fix-mode-open .icon-fix-mode {
 body.fix-mode-open #mark {
   display: none;
 }
-/* First / last page: correction mode only, outermost in the row and spaced
-   like the other buttons. */
+/* First / last page: correction mode only, at the ends of the row (the
+   loop button follows the last), spaced like the other buttons. */
 #transport .fix-only {
   display: none;
 }
 body.fix-mode-open #transport .fix-only {
   display: flex;
+}
+/* Eight buttons in correction mode filled the pill to its rounded ends: the
+   square buttons and the play disc's margin give up a little width (the
+   play and loop discs stay round). */
+body.fix-mode-open #transport .transport-btn:not(.transport-play):not(#loop-btn) {
+  padding: 3px 2px;
+}
+body.fix-mode-open #transport .transport-play {
+  margin: 0 1px;
 }
 /* The page field: three digits snugly, no spinner (Up / Down step it). */
 .fix-page-input {
@@ -8780,6 +8786,15 @@ body.fix-mode-open #transport .fix-only {
 
 /* The loop region's bracket over the score (one element, moved by the redraw):
    a bar with an end tick at each closed end; an open end runs to the pane's edge. */
+/* Correction's loop sign (fix-mode.js _placeLoopSign): the listening view's
+   .wf-loop-icon, placed by its top-left in strip pixels, above the ticks. */
+.wf-loop-icon.fix-loop-sign {
+  bottom: auto;
+  z-index: 4;
+}
+.wf-loop-icon.fix-loop-sign[hidden] {
+  display: none;
+}
 .fix-loop-bracket {
   position: absolute;
   height: 6px;

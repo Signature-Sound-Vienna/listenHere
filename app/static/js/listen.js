@@ -5020,7 +5020,10 @@ document.addEventListener("DOMContentLoaded", () => {
   if (loopBtn) {
     // The one drawing of the loop sign; struck through on hover while set.
     loopBtn.innerHTML = loopIconSvg({ size: 16, crossed: true });
-    loopBtn.addEventListener("click", () => loopKey());
+    loopBtn.addEventListener("click", () => {
+      if (fixTransport("loop")) return; // correction's audition
+      loopKey();
+    });
   }
 
   // mark button — places a new marker, or removes the selected marker when

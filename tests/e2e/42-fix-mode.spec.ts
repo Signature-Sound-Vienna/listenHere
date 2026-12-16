@@ -835,7 +835,7 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     await expect(page.locator('#fix-page-input')).toHaveValue('2');
   });
 
-  test('42.40 first / last page sit at the transport\'s two ends in correction mode only; Home and End do the same; the page number is a field that takes a typed page', async ({
+  test('42.40 first / last page sit at the transport\'s two ends (the loop button after the last) in correction mode only; Home and End do the same; the page number is a field that takes a typed page', async ({
     page,
   }) => {
     await gotoFixMode(page);
@@ -845,8 +845,9 @@ test.describe('42: alignment-correction fix mode (increment 2)', () => {
     await enterFix(page, REF_ROW);
     const n = (await fixState(page)).pageCount;
     expect(n).toBeGreaterThan(2);
-    // Outermost in the row, spaced like their neighbours (skip-back sits
-    // flush against seek-back, so first page sits flush against skip-back).
+    // At the row's ends (the loop button follows last page, 0.175.0), spaced
+    // like their neighbours (skip-back sits flush against seek-back, so first
+    // page sits flush against skip-back).
     const ends = await page.evaluate(() => {
       const r = (id: string) => document.getElementById(id)!.getBoundingClientRect();
       return {

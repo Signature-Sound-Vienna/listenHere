@@ -1,5 +1,16 @@
 # Listen Here! CHANGELOG.md
 
+### 0.175.0 -- Correction: the loop works as in the listening view
+
+* L in correction mode is the listening view's: the first L starts playback and a loop grows from the playhead, the second sets it and jumps to its start, the third removes it (playback carries on). While it grows, a seek forward keeps its start, a seek back pulls its end, and a seek to before its start removes it. A growing loop is not handed to the time-stretch player, so it cannot wrap at the playhead.
+* Shift+L loops the selection, as L did: a multi-selection up to the next onset, or the selected onset's bar. Pressed again on the loop it made, it removes it.
+* There is no off state: the dashed outline is gone. A drawn, set, or Shift+L loop puts the playhead at its start. Played from before the loop, playback runs into it; from after its end, it runs on (it used to jump to the start).
+* The loop shows the listening view's signs: its sign at the foot of the band (green on the blue disc, amber while growing, struck through on hover; a click removes it), and the transport's loop button, now shown in correction too, last in the row (its square buttons a little narrower, so the eight fit inside the pill's rounded ends). A growing loop has no end rule or end tab.
+* The growing state lives in engine/loop-region.js, shared by both views.
+* Continuous score: at either end of the piece the view goes as far as the score needs, not only the strip, so a loop at the start no longer leaves its active notes outside the pane or behind the sticky clef column.
+* Page view: a chord taller than the pane shows its highest note each time it is selected; re-selected (by a loop's wrap, say), it flipped between its top and its bottom.
+* Testing: 43.99 rewritten, 43.104 and 43.105 new, 43.100 and 65.1 adjusted.
+
 ### 0.173.0 -- Listening controls, step 2b: the loop region in the listening view
 
 * Drag along a waveform's time ruler to draw a loop; it shows as a band on every recording, each mapped through its own alignment, with a loop sign at its foot, styled like the transport loop button (on a round blue disc: green and glowing when set, amber and pulsing while growing; struck through in red on hover, and a click removes the loop). Drawing or moving an end puts the playhead at the loop's start. Playback crossing its end from inside wraps to its start (played from after the end, it runs on). A click on the ruler still seeks. The ruler is the loop's in annotation mode too.

@@ -67,7 +67,8 @@ test.describe('65. The loop region in the listening view', () => {
   // 65.1 Draw, see on every waveform, Esc clears
   test('65.1 dragging a ruler draws a loop on every waveform; Esc clears it', async ({ loadedPage: page }) => {
     await drawLoop(page, AUDIO_B, 0.3, 0.45);
-    expect(await loop(page)).toMatchObject({ on: true });
+    const L = await loop(page);
+    expect(L.t1).toBeGreaterThan(L.t0); // set (there is no off state)
     await expect(band(page, AUDIO_A)).toHaveCount(1);
     await expect(band(page, AUDIO_B)).toHaveCount(1);
 

@@ -106,6 +106,31 @@ test.describe('9. Recording Groups', () => {
     expect(await page.locator('#gm-ungrouped .gm-selected').count()).toBe(1);
   });
 
+  // 9.18 + New group: in view, name focused, placeholder; Apply names it
+  test('9.18 a new group is revealed with its empty name focused, and named on Apply', async ({ loadedPage: page }) => {
+    await openGroupModal(page);
+    await page.locator('.gm-add-group').click();
+    await page.locator('.gm-add-group').click();
+    const names = page.locator('.gm-group-card .gm-group-name');
+    await expect(names).toHaveCount(2);
+    const last = names.last();
+    await expect(last).toBeFocused();
+    await expect(last).toHaveValue('');
+    await expect(last).toHaveAttribute('placeholder', 'New group');
+    await expect(last).toBeInViewport();
+    // Typing goes straight into the focused field; the other stays empty.
+    await page.keyboard.type('Vienna');
+    await page.locator('.gm-apply').click();
+    await page.waitForSelector('.gm-modal', { state: 'detached' });
+    const saved = await page.evaluate(() => {
+      const t = (window as any)._listenTest;
+      const active = t.alignmentJSON?.header?.activeTab || 'Default';
+      const tab = t.groupingTabs.find((x: any) => x.name === active) ?? t.groupingTabs[0];
+      return tab.fileGroups.map((g: any) => g.name);
+    });
+    expect(saved).toEqual(['Group 1', 'Vienna']);
+  });
+
   // 9.4 Add by filename (substring) with live preview
   test('9.4 add-by-filename adds matching recordings with live preview', async ({ loadedPage: page }) => {
     await openGroupModal(page);
@@ -334,6 +359,9 @@ test.describe('9. Recording Groups', () => {
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await openGroupModal(page);
     await page.locator('.gm-add-group').click(); // make the modal dirty
+    // The new group's name field has focus: the first Esc leaves it, the second closes.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.gm-group-name').last()).not.toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('.gm-confirm-overlay')).toBeVisible();
 

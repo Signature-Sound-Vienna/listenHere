@@ -107,21 +107,32 @@ Once your audio files and alignment are loaded, the listening interface lets you
 - **`Left`/`Right` Arrow** - Seek backwards/forwards by 10 seconds. Hold `Shift` for 5 seconds, or `Shift + Alt` for 1 second increments.
 - **`1` - `9` and `0`** - Jump to the 1st through 10th loaded waveform.
 - **`Alt` + `1` - `9` and `0`** - Numbered badges appear over the visible waveforms, letting you jump to the first ten waveforms currently on screen.
-- **`M`** - Drop a marker at the current playback position.
-- **`C`** - Toggle close-listening mode.
+- **`M`** - Drop a marker at the current playback position (and select it). On a marker that is already there, it selects that one.
+- **`Page Up`/`Page Down`** - Step to the previous/next marker or annotation region start, and select it (on a Mac laptop, `Fn` + `Up`/`Down`).
+- **`Home`/`End`** - Go to the start/end.
+- **`Delete`/`Backspace`** - Delete the selected marker.
+- **`Esc`** - Remove the loop; with no loop, clear the selection.
+- **`L`** - Start a loop at the playhead (playback starts and the loop grows); press again to set it and jump back to its start; press once more to remove it (playback carries on). The **loop** button beside the marker button in the transport does the same, and shows the state: amber and pulsing while a loop grows, green and glowing while one is set (a click then removes it).
 - **`Ctrl`/`Cmd` + `Z`** - Undo; add `Shift` to redo.
 
-### Markers and close listening
+### Markers and the selection
 
-Markers drop at the current moment on every recording at once and are saved in the alignment file. With **Enable dragging** (under Tools → Drag Markers), markers can be moved by dragging.
+Markers drop at the current moment on every recording at once and are saved in the alignment file. Drag a marker to move it: press on the line and move a few pixels (a press without moving selects it). While dragging, a dashed line keeps the old position and a label shows the shift; **`Esc`** cancels. Afterwards a note says how far the marker moved, with **Undo**.
 
-Close-listening mode allows targeted navigation between markers and annotation regions:
+One marker or annotation region start at a time is **selected**: the marker is drawn wider and stronger than the others, a region start gets a coloured left edge. Clicking a marker selects it and moves the playhead there; placing one selects it; **`Page Up`/`Page Down`** step through markers and region starts; playing an annotation card selects its first region start; **`Esc`** clears the selection (once any loop is gone).
 
-- Press **`C`** to toggle close-listening mode. Turning it off leaves the playhead where it is.
-- Use the **`Left`/`Right` Arrow** keys to snap playback to the previous or next marker or annotation region start.
-- Hold **`Shift` + `Left`/`Right` Arrow** to nudge the selected marker (100 ms, or hold **`Alt`** for 20 ms).
-- Press **`Backspace` / `Delete`** to delete the selected marker.
-- When the active stop is the start of an annotation region, that region loops.
+- **`Delete`/`Backspace`** delete the selected marker. Nothing is selected afterwards.
+- Paused at the selected marker, the **Mark** button turns into **remove**, and **`Shift` + `Left`/`Right` Arrow** nudge the marker (100 ms, or hold **`Alt`** for 20 ms). Elsewhere they seek as usual.
+- **Compare from marker** (a checkbox, off by default): switching to another recording restarts at the selected marker or region start instead of continuing from the same moment.
+- Clicking an annotation card plays it once, from its first region.
+
+### Looping a passage
+
+Drag along the time ruler at the top of any waveform to draw a **loop** (in annotation mode too: regions are drawn on the waveform below the ruler). It shows as a band on every recording, each at its own aligned position, and the playhead moves to its start. Playback that reaches its end jumps back to its start. Played from after the loop, playback runs on; played from before it, it runs into the loop and then loops. Drag an end of the band to move it. **`Esc`**, or a click on the loop sign at the foot of the band, removes the loop. A click on the ruler without dragging works like a click on the waveform.
+
+Or loop by ear with **`L`** (or the transport's loop button): the first press starts playback (if it isn't running) and a loop grows from the playhead; the second sets its end there and jumps back to its start, looping on; a third removes it, and playback carries on; a fourth starts a new one. While a loop grows, its start stays put and its end follows the playhead: a jump forward takes the end with it, a jump back pulls it back, and a jump to before the start ends the loop.
+
+To loop an annotation, click the loop sign at the right end of its card: the loop takes the annotation's span and it plays. The button stays lit while the loop is that annotation's; click it again to remove the loop. A loop drawn in the listening view also appears in the correction screen, and the other way round.
 
 ### Zoom
 
@@ -147,7 +158,7 @@ When the alignment includes a score, **Tempo curve** draws each recording's temp
 
 When many recordings are loaded, you can organise them into named, coloured groups. Click **Group recordings** in the toolbar:
 
-- Create groups with **+ New Group**, optionally with a filename pattern (substring or regular expression) that matches recordings automatically.
+- Create groups with **+ New group** (a group left unnamed is called "Group 1", "Group 2", … when applied), optionally with a filename pattern (substring or regular expression) that matches recordings automatically.
 - **Drag and drop** recordings into, between, and out of groups (several at once with multi-select), or drag onto empty space to create a group.
 - Reorder, rename, recolour, or delete groups; click **Apply** to save.
 - **Grouping tabs** keep several independent groupings of the same recordings — say, one by year and another by orchestra. Switch between them with the pill buttons above the waveforms.
@@ -214,7 +225,7 @@ The score is shown **By page** or **Continuous** (Score → View). The continuou
 - **`S`** moves the selected ticks to the nearest detected onset; **`A`** selects all ticks on the page.
 - **`D`** (Distribute) spaces the selected ticks, from the first to the last, at a constant tempo in score time, so their rhythm is kept. The ends stay, and any anchor inside stays and splits the span. The moved ticks are anchored but marked unreviewed (an open diamond) until you press **`Enter`** on them or drag them. It works in both steps.
 - **`G`** marks the audio after the selected onset as **unscored** (applause, a pause, an unwritten repeat), so nothing is aligned across it.
-- **A loop**: drag along the time ruler at the strip's top or bottom to draw one, or press **`L`** to loop the selected ticks (one tick: its bar). The ends snap to ticks (hold **`Alt`** to place them freely) and can be dragged. **`L`** with the selected tick inside the loop turns it off and on; **`Escape`** clears it. Playback started outside the loop starts at its beginning, and it loops seamlessly at any speed, across page ends. The loop is kept on the reference's timeline, so it stays on the same music in each recording's correction.
+- **A loop**, as in the listening view: drag along the time ruler at the strip's top or bottom to draw one (the playhead moves to its start), or loop by ear with **`L`** or the transport's loop button (the first press grows a loop from the playhead, the second sets it, the third removes it). **`Shift` + `L`** loops the selected ticks (one tick: its bar), and pressed again on that loop removes it. The ends of a drawn loop snap to ticks (hold **`Alt`** to place them freely) and can be dragged. **`Escape`**, or the loop sign at the band's foot, removes it. Played from before the loop, playback runs into it; from after its end, it runs on. It loops seamlessly at any speed, across page ends. The loop is kept on the reference's timeline, so it stays on the same music in each recording's correction and in the listening view.
 - **`R`** replays the last fix (inside a loop, the loop's next pass is the replay). With **Re-align automatically** turned off, fixes only pin their ticks and **`Shift` + `R`** re-aligns the spans that are waiting.
 - Working on a tick during playback holds the view: the page stops turning and playback stops at the page end. **Run-on** (Playback) lets it play on a little past the page end for context, under a grey veil. Turning **Auto-page** off holds the page always.
 - **`+`/`-`** zoom the score (up to 800 %); **`Escape`** or the **×** returns to the listening view.
@@ -224,7 +235,7 @@ The score is shown **By page** or **Continuous** (Score → View). The continuou
 - Time rulers along the strip's edges show the recording's seconds, following the zoom; the ticks show faintly through them.
 - The correction screen remembers its settings across reloads (lanes, zoom, snap, playback, and so on, but not the speed). **Reset settings** restores the defaults without touching your corrections.
 
-Every correction can be undone and redone, and **Revert alignment edits** restores the original alignment. Corrections are saved in the alignment JSON with **Save data** (with the refill methods used, in `header.corrections.refill`) and resumed when the file is loaded again. The listening view, the tempo curve, and annotation regions all follow the corrected alignment.
+Every correction can be undone and redone, and **Revert to the alignment as loaded…** (in the correction chooser, and in a session's Edits panel) restores the original alignment and markers. Corrections are saved in the alignment JSON with **Save data** (with the refill methods used, in `header.corrections.refill`) and resumed when the file is loaded again. The listening view, the tempo curve, and annotation regions all follow the corrected alignment.
 
 ---
 

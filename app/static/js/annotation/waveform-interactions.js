@@ -150,15 +150,15 @@ function syncRegions() {
     _syncingRegions = false;
   }
   // Region elements are (re)created during reconciliation, so re-apply the
-  // active close-listening region-start border afterwards.
+  // selected region-start border afterwards.
   _applyActiveRegionStyling();
 }
 
 // ---------------------------------------------------------------------------
-// Active close-listening jump target (region-start variant)
+// The selection, region-start variant
 // ---------------------------------------------------------------------------
-// When close-listening's active jump target is a region start (rather than a
-// marker), it's indicated with a left border on the region, matching the
+// When the selection (listen.js: clicked, stepped to with PageUp/PageDown, or
+// set by playing a card) is a region start rather than a marker, it's indicated with a left border on the region, matching the
 // marker thickness (2px) and coloured to the annotation. listen.js owns the
 // active-target selection and calls setActiveRegionStart to paint/clear it.
 
@@ -174,7 +174,7 @@ function _applyActiveRegionStyling() {
   // The active jump target can be any annotation's region start (not only the
   // currently-active annotation's), so paint the border using that region's
   // own annotation colour. The border is cleared whenever the active target
-  // changes or close-listening exits (listen.js calls setActiveRegionStart).
+  // changes or is cleared (listen.js calls setActiveRegionStart).
   const ann = ref ? state.getById(ref.annId) : null;
   const color = ann ? ann.color : null;
   for (const [, plugin] of regionsPluginEntries()) {

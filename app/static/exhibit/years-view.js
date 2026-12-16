@@ -432,7 +432,25 @@ function fitProgramme(ol) {
   // fitted, which is visible and harmless; the alternative is invisible and
   // not. The horizontal tolerance stays, because `columns` spills a whole
   // column rather than a pixel and sub-pixel widths there are noise.
-  const overflows = () => ol.scrollWidth > ol.clientWidth + 1 || ol.scrollHeight > ol.clientHeight;
+  //
+  // VERTICALLY THE ITEMS ARE MEASURED, NOT scrollHeight (2026-12-07). Both are
+  // whole pixels rounded their own way, and Chromium and Firefox report a list
+  // sized to its own content, nothing clipped, as 1–2 px taller than its box
+  // (2012 at `is-dense`: 324 against 323; Firefox at `is-densest`: 217 against
+  // 215). That walked Chromium two steps too far and Firefox off the end of
+  // the ladder with `data-overflow` set; WebKit, the kiosk's engine, read it
+  // true. The lowest item's box against the list's content edge, in fractional
+  // pixels, is the clip itself, so the rule above still holds: the epsilon is a
+  // hundredth of a pixel, not a pixel.
+  const itemsOverrun = () => {
+    const box = ol.getBoundingClientRect();
+    const cs = getComputedStyle(ol);
+    const floor = box.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(cs.paddingBottom);
+    let lowest = -Infinity;
+    for (const li of ol.children) lowest = Math.max(lowest, li.getBoundingClientRect().bottom);
+    return lowest > floor + 0.01;
+  };
+  const overflows = () => ol.scrollWidth > ol.clientWidth + 1 || itemsOverrun();
   const apply = () => {
     // Cleared first, because this now runs TWICE (see below) and a verdict from
     // a half-settled layout must not outlive the settled one.

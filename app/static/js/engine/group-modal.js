@@ -242,16 +242,19 @@ export function openGroupModal() {
   rightHeader.innerHTML = `<h4>Groups</h4>`;
   const addGroupBtn = document.createElement("button");
   addGroupBtn.className = "gm-add-group";
-  addGroupBtn.textContent = "+ New Group";
+  addGroupBtn.textContent = "+ New group";
   addGroupBtn.addEventListener("click", () => {
     groups().push({
       id: mintGroupId(),
-      name: "New Group",
+      // Empty: the name field shows "New group" as a placeholder, and Apply
+      // names a group left empty (normaliseGroupNames).
+      name: "",
       pattern: "",
       files: [],
       color: nextGroupColour(groups()),
     });
     renderGroups();
+    revealNewestGroup(true);
   });
   rightHeader.appendChild(addGroupBtn);
   rightPane.appendChild(rightHeader);
@@ -278,8 +281,52 @@ export function openGroupModal() {
   footer.appendChild(applyBtn);
   modal.appendChild(footer);
 
+  /**
+   * Bring the newest group card into view; with focusName, put the caret in
+   * its (empty) name field so the user can type the name straight away.
+   */
+  function revealNewestGroup(focusName) {
+    const cards = groupsContainer.querySelectorAll(".gm-group-card");
+    const card = cards[cards.length - 1];
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (focusName) card.querySelector(".gm-group-name")?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Group names are keys (content-pane fieldset ids, the by-name lookup that
+   * keeps a group's pattern and colour), so none may be empty or repeated
+   * within a tab. An empty name becomes the first free "Group N"; a repeat
+   * gets " (2)", " (3)", ….
+   */
+  function normaliseGroupNames() {
+    for (const tab of modalTabs) {
+      const grps = tab.fileGroups || [];
+      const taken = new Set();
+      for (const g of grps) {
+        const name = (g.name || "").trim();
+        if (name) g.name = name;
+      }
+      for (const g of grps) {
+        if (!g.name) continue;
+        let name = g.name;
+        for (let k = 2; taken.has(name); k++) name = `${g.name} (${k})`;
+        g.name = name;
+        taken.add(name);
+      }
+      let n = 1;
+      for (const g of grps) {
+        if (g.name) continue;
+        while (taken.has(`Group ${n}`)) n++;
+        g.name = `Group ${n}`;
+        taken.add(g.name);
+      }
+    }
+  }
+
   /** Persist modalTabs back to the alignment JSON and refresh the UI. */
   function applyChanges() {
+    normaliseGroupNames();
     // Write all tabs back to the alignment JSON header
     if (!loadedAlignmentJSON) setLoadedAlignmentJSON({});
     if (!loadedAlignmentJSON.header) loadedAlignmentJSON.header = {};
@@ -371,8 +418,14 @@ export function openGroupModal() {
       (ae.tagName === "INPUT" ||
         ae.tagName === "TEXTAREA" ||
         ae.isContentEditable)
-    )
+    ) {
+      // Esc while typing leaves the field; a second Esc closes. (A new group
+      // focuses its name field, so swallowing Esc there would make the first
+      // Esc after "+ New group" do nothing at all.)
+      e.preventDefault();
+      ae.blur();
       return;
+    }
     e.preventDefault();
     // If the confirm overlay is up, Esc means "keep editing" (dismiss it).
     const overlay = modal.querySelector(".gm-confirm-overlay");
@@ -603,6 +656,7 @@ export function openGroupModal() {
       nameInput.type = "text";
       nameInput.className = "gm-group-name";
       nameInput.value = g.name;
+      nameInput.placeholder = "New group";
       nameInput.addEventListener("input", (e) => {
         g.name = e.target.value;
       });
@@ -899,13 +953,13 @@ export function openGroupModal() {
 
     // Drag-to-create target at the bottom (also serves as the empty state):
     // dropping files here mints a new group containing them — no need to click
-    // "+ New Group" first.
+    // "+ New group" first.
     const dropNew = document.createElement("div");
     dropNew.className = "gm-newgroup-dropzone";
     dropNew.textContent =
       grps.length === 0
-        ? "No groups yet — drag recordings here to create one (or click + New Group)"
-        : "Drag recordings here to create a new group (or click + New Group)";
+        ? "No groups yet — drag recordings here to create one (or click + New group)"
+        : "Drag recordings here to create a new group (or click + New group)";
     dropNew.addEventListener("dragover", (e) => {
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
@@ -927,13 +981,14 @@ export function openGroupModal() {
       });
       grps.push({
         id: mintGroupId(),
-        name: "New Group",
+        name: "",
         files: dropped,
         color: nextGroupColour(grps),
       });
       selectedUngrouped.clear();
       lastUngroupedAnchor = -1;
       renderAll();
+      revealNewestGroup(true);
     });
     groupsContainer.appendChild(dropNew);
   }

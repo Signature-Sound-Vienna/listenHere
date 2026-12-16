@@ -7,7 +7,9 @@
 import * as state from "./state.js";
 import * as uiState from "./ui-state.js";
 import { el, clearChildren, setStatusText, confirmDeleteFromPod } from "./ui-common.js";
-import { getActiveGroupingSnapshot, playAnnotation } from "../listen.js";
+import { getActiveGroupingSnapshot, playAnnotation, loopAnnotation } from "../listen.js";
+import { onLoopChange } from "../engine/loop-region.js";
+import { isAnnotationLooped, loopIconSvg } from "../engine/loop-view.js";
 import {
   deleteAnnotationFromPod,
   listAnnotationsForLoadedAudios,
@@ -303,8 +305,8 @@ export function mountRibbon(parent) {
     const isActive = a.id === state.getActiveId();
     const isPlaying = _playingIds.has(a.id);
     // Clicking a chip activates the annotation and plays it from the start of
-    // its first region (listen.js owns waveform pick, seek, play, and the
-    // close-listening loop). No per-card play/pause control any more.
+    // its first region, once (listen.js owns waveform pick, seek, and play).
+    // No per-card play/pause control any more.
     const activateAndPlay = () => playAnnotation(a.id);
     const chip = el(
       "div",
@@ -344,6 +346,26 @@ export function mountRibbon(parent) {
               "aria-label": "Posted to Solid",
             })
           : null,
+        // Every card ends in a loop button, its own visible act (a plain
+        // click plays once): the loop region takes the annotation's span and
+        // it plays; pressed again, the loop goes. Lit while the loop is this
+        // annotation's, and no longer once the loop is moved, redrawn, or off.
+        (() => {
+          const looped = isAnnotationLooped(a.id);
+          return el("button", {
+            type: "button",
+            class: "lh-v6-chip-loop" + (looped ? " lh-v6-chip-loop-on" : ""),
+            html: loopIconSvg({ size: 18 }), // the drawn loop sign, as on the band and the transport
+            title: looped ? "Stop looping this annotation" : "Loop this annotation",
+            "aria-label": looped ? "Stop looping this annotation" : "Loop this annotation",
+            "aria-pressed": looped ? "true" : "false",
+            onclick: (e) => {
+              e.stopPropagation();
+              loopAnnotation(a.id);
+            },
+            onkeydown: (e) => e.stopPropagation(),
+          });
+        })(),
       ],
     );
     // Drive the playing-pulse tint from the annotation's own colour. Custom
@@ -354,6 +376,16 @@ export function mountRibbon(parent) {
   }
 
   state.subscribe(render);
+  // The loop buttons light while the loop is their annotation's. The loop
+  // changes on every mouse move of a drag, so redraw only when WHICH card is
+  // lit changes.
+  let loopedId = "";
+  onLoopChange(() => {
+    const id = state.getAll().find((a) => isAnnotationLooped(a.id))?.id ?? "";
+    if (id === loopedId) return;
+    loopedId = id;
+    render();
+  });
   render();
   return ribbon;
 }

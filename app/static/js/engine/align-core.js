@@ -118,3 +118,52 @@ function _warnMissingGrid(grids, where, audioIx) {
       `known keys: ${Object.keys(grids).join(", ")}`,
   );
 }
+
+/** First index k with xs[k] >= v (xs ascending), or xs.length. */
+function _lowerBound(xs, v) {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * A reference-timeline time (seconds on the reference recording, the axis the
+ * loop region lives on) in `file`'s own seconds, interpolated between grid
+ * points. The same arithmetic as correction mode's _refToTarget. Returns
+ * `refT` unchanged when either grid is missing or the rasters differ.
+ * @param {Record<string, number[]>} grids
+ * @param {string} refKey  the reference recording's key
+ * @param {string} file    the recording to map into
+ * @param {number} refT    reference seconds
+ */
+export function refTimeToFile(grids, refKey, file, refT) {
+  const rg = grids[refKey];
+  const tg = grids[file];
+  if (!Number.isFinite(refT) || !rg || !tg || rg.length !== tg.length || rg.length < 2) return refT;
+  if (file === refKey) return refT;
+  let k = _lowerBound(rg, refT);
+  if (k <= 0) k = 1;
+  if (k >= rg.length) k = rg.length - 1;
+  const x0 = rg[k - 1];
+  const x1 = rg[k];
+  return tg[k - 1] + ((refT - x0) / Math.max(x1 - x0, 1e-9)) * (tg[k] - tg[k - 1]);
+}
+
+/** The inverse of refTimeToFile: `file` seconds → reference seconds. */
+export function fileTimeToRef(grids, refKey, file, t) {
+  const rg = grids[refKey];
+  const tg = grids[file];
+  if (!Number.isFinite(t) || !rg || !tg || rg.length !== tg.length || rg.length < 2) return t;
+  if (file === refKey) return t;
+  let k = _lowerBound(tg, t);
+  if (k <= 0) k = 1;
+  if (k >= tg.length) k = tg.length - 1;
+  const d = tg[k] - tg[k - 1];
+  if (!(d > 1e-9)) return rg[k - 1];
+  return rg[k - 1] + ((t - tg[k - 1]) / d) * (rg[k] - rg[k - 1]);
+}

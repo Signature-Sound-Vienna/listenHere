@@ -95,10 +95,26 @@ test.describe('50 — the tour', () => {
     // The far reader arrives: a trusted tap on their half. The sweep has tidied
     // the toolbar away under the band, so the tap lands on a strip — which is
     // also what a real visitor taps first.
-    // `force`: the far half is rotated 180° under a band whose pass is
-    // re-rendering strips, and Playwright's stability wait never settles; the
-    // click is still a trusted pointer event, which is all the room checks.
-    await page.locator('.vp[data-viewport="1"] .strip').first().click({ force: true });
+    // NOT the first strip's centre (2026-12-07): the raised band covers it, and
+    // its x is the hairline seam between the band's two copies. Chromium and
+    // WebKit gave the seam to the far reader's copy; Firefox gave it to the
+    // container, which names no half, so the arrival went to the near reader.
+    // So the point is hit-tested first: a strip's centre whose topmost element
+    // is inside the far half. A mouse click there is a trusted pointer event,
+    // which is all the room checks, and needs no stability wait (the far half
+    // is rotated 180° under a band whose pass is re-rendering strips).
+    const tap = await page.evaluate(() => {
+      const far = document.querySelector('.vp[data-viewport="1"]') as HTMLElement;
+      for (const s of far.querySelectorAll('.strip')) {
+        const r = s.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        if (far.contains(document.elementFromPoint(x, y))) return { x, y };
+      }
+      return null;
+    });
+    expect(tap, 'no strip of the far half is uncovered by the band').not.toBeNull();
+    await page.mouse.click(tap!.x, tap!.y);
     await expect.poll(() => page.evaluate(() => (window as any)._exhibitTest.attract.state().bandUp)).toBe(false);
     await expect(page.locator('.vp[data-viewport="1"] .tour-layer')).toHaveCount(1);
     await expect(page.locator('.vp[data-viewport="0"] .tour-layer')).toHaveCount(0);

@@ -93,10 +93,16 @@ import {
   getLoop,
   activeLoop,
   setLoop,
-  setLoopOn,
   clearLoop,
   onLoopChange,
+  isLoopGrowing,
+  loopState,
+  startGrowing,
+  growTo,
+  seekWhileGrowing,
+  finishGrowing,
 } from "./engine/loop-region.js";
+import { loopIconSvg } from "./engine/loop-view.js";
 import { parseMidi, tickToSec } from "./engine/mei-synth.js";
 import {
   planRebase,
@@ -1004,8 +1010,31 @@ function _renderChooser(card) {
     list.appendChild(none);
   }
   s2.appendChild(list);
-  if (scoreless) card.append(head, s2);
-  else card.append(head, s1, s2);
+
+  // Revert lives here, not among the listening controls (ruling D3,
+  // 2026-12-06). It drives the nav's own #revert-all-btn (kept hidden on its
+  // shelf, borrowed into a session's Edits panel), so the enable state, the
+  // confirm, and the revert itself stay in one place.
+  const navRevert = document.getElementById("revert-all-btn");
+  const foot = document.createElement("div");
+  foot.className = "fix-chooser-foot";
+  const revert = document.createElement("button");
+  revert.type = "button";
+  revert.id = "fix-chooser-revert";
+  revert.className = "fix-chooser-revert";
+  revert.textContent = "Revert to the alignment as loaded…";
+  revert.disabled = !navRevert || navRevert.disabled;
+  revert.title = revert.disabled
+    ? "Nothing to revert: the alignment is as loaded"
+    : "Undo every alignment correction and restore the markers as loaded";
+  revert.addEventListener("click", () => {
+    navRevert?.click(); // confirms first; synchronous
+    _renderChooser(card); // the counts and this button's state follow
+  });
+  foot.appendChild(revert);
+
+  if (scoreless) card.append(head, s2, foot);
+  else card.append(head, s1, s2, foot);
   _fillChooserTotals();
 }
 
@@ -3728,7 +3757,25 @@ function _buildDom(contentEl, waveformsEl) {
   skipNext.addEventListener("mousedown", (e) => e.preventDefault());
   skipPrev.addEventListener("click", () => _skipOnset(-1));
   skipNext.addEventListener("click", () => _skipOnset(1));
-  strip.append(lanes, rulers, ticks, playhead, handleA, handleB, skipPrev, skipNext);
+  // The loop's sign at its foot, the listening view's (0.175.0): on the blue
+  // disc, green and glowing when set, amber while growing; struck through on
+  // hover, and a click removes the loop, as Esc does.
+  const loopSign = document.createElement("button");
+  loopSign.type = "button";
+  loopSign.className = "wf-loop-icon fix-loop-sign";
+  loopSign.title = "Remove the loop (Esc)";
+  loopSign.setAttribute("aria-label", "Remove the loop");
+  loopSign.innerHTML = loopIconSvg({ size: 14, crossed: true });
+  loopSign.hidden = true;
+  loopSign.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  loopSign.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (clearLoop()) _announce("Loop removed.");
+  });
+  strip.append(lanes, rulers, ticks, playhead, handleA, handleB, skipPrev, skipNext, loopSign);
   // Score-less: two recordings on screen, each framed in its own colour and
   // named on a tab, so the one being aligned and its reference never blur.
   if (f.scoreless) {
@@ -3801,6 +3848,7 @@ function _buildDom(contentEl, waveformsEl) {
     playhead,
     conn,
     loopBracket,
+    loopSign,
     pageLabel,
     pagePrefix,
     pageInput,
@@ -3936,6 +3984,11 @@ export function fixTransport(action) {
       break;
     case "page-last":
       _gotoEdge(true);
+      break;
+    case "loop":
+      // The loop button: L's cycle on the audition (0.175.0).
+      _commitPendingNudge();
+      _loopKey();
       break;
     case "mark":
       // The mark button is hidden while correcting (CSS, on
@@ -5033,7 +5086,12 @@ function _contAnchorForLeft(L) {
   let T = L + (w.t1 - w.t0) / 2;
   if (c.scale > 0 && c.anchorX != null) {
     const col = c.col ? c.col.px : 0; // shown wherever a step can land
-    const s = _contTimeAtX(_contXAtTime(L) + (c.anchorX - col) / c.scale);
+    const x = _contXAtTime(L);
+    let s = _contTimeAtX(x + (_contAnchorXAt(T) - col) / c.scale);
+    // Near the start the strip stands still and the anchor moves off centre.
+    if (s < (w.t1 - w.t0) / 2) {
+      s = _contBisect(Math.max(0, s), 0, (v) => _contXAtTime(v) - (_contAnchorXAt(v) - col) / c.scale <= x);
+    }
     if (Number.isFinite(s)) T = Math.min(T, s);
   }
   return T;
@@ -5061,7 +5119,7 @@ function _contLeftAt(T) {
   let L = T - (w.t1 - w.t0) / 2;
   if (c.scale > 0 && c.anchorX != null) {
     const col = c.col ? c.col.px : 0;
-    const s = _contTimeAtX(_contXAtTime(T) - (c.anchorX - col) / c.scale);
+    const s = _contTimeAtX(_contXAtTime(T) - (_contAnchorXAt(T) - col) / c.scale);
     if (Number.isFinite(s)) L = Math.max(L, s);
   }
   return L;
@@ -5078,15 +5136,59 @@ function _contPps() {
   return Math.min(w / 2, Math.max(w / 90, pps));
 }
 
-/** Where a hand-moved view may put the anchor: a view's half inside either
- *  end, so no travel is spent where the strip cannot scroll further. */
+/** The anchor's x in the score pane, given its x in the strip: over its tick,
+ *  but never so far left that the piece's first notes cannot stand clear of
+ *  their own clefs (at the start the strip's tick is at the very edge, and
+ *  the notes under it would be behind the sticky column). */
+function _contAnchorXFor(stripX) {
+  const c = _fix.cont;
+  const first = _contXAtTime(0) * c.scale;
+  const clear = Math.max(first, (c.col?.px || 0) + SCORE_SCROLL_MARGIN_PX);
+  return Math.max(c.stripOff + stripX, Math.min(clear, c.paneW / 2));
+}
+
+/** _contAnchorXFor with the anchor at T, wherever the strip can stand for it:
+ *  it stops at either end of the recording, and the anchor moves off centre. */
+function _contAnchorXAt(T) {
+  const f = _fix;
+  const pps = _contPps();
+  const w = f.els.stripWs.clientWidth || 0;
+  const max = Math.max(0, (f.stripSource?.duration || 0) * pps - w);
+  return _contAnchorXFor(T * pps - Math.min(max, Math.max(0, T * pps - w / 2)));
+}
+
+/** Where `ok` turns true between `no` (false there) and `yes` (true). */
+function _contBisect(no, yes, ok) {
+  for (let i = 0; i < 24; i++) {
+    const mid = (no + yes) / 2;
+    if (ok(mid)) yes = mid;
+    else no = mid;
+  }
+  return yes;
+}
+
+/** Where the view may put the anchor: a view's half inside either end, so no
+ *  travel is spent where the strip cannot scroll further — unless the score,
+ *  magnified past the strip's scale, does not show that end of the piece yet;
+ *  then as much nearer the end as brings it into the pane. */
 function _contClampT(t) {
   const f = _fix;
+  const c = f.cont;
   const dur = f.stripSource?.duration || 0;
   const half = (f.els.stripWs.clientWidth || 0) / (2 * _contPps());
   if (!(dur > 0)) return Math.max(0, t);
-  if (dur <= 2 * half) return dur / 2;
-  return Math.min(dur - half, Math.max(half, t));
+  let lo = half;
+  let hi = dur - half;
+  if (dur <= 2 * half) lo = hi = dur / 2;
+  if (c?.scale > 0 && c.paneW > 0 && f.groups.length && (t < lo || t > hi || lo === hi)) {
+    const startIn = (T) => _contXAtTime(T) * c.scale - _contAnchorXAt(T) <= 1;
+    const last = f.groups[f.groups.length - 1];
+    const endX = (last.xU ?? 0) * c.scale + SCORE_SCROLL_MARGIN_PX;
+    const endIn = (T) => endX - _contXAtTime(T) * c.scale <= c.paneW - _contAnchorXAt(T);
+    if (!startIn(lo)) lo = _contBisect(lo, 0, startIn);
+    if (!endIn(hi)) hi = _contBisect(hi, dur, endIn);
+  }
+  return Math.min(hi, Math.max(lo, t));
 }
 
 /** Put both panes where the anchor says. */
@@ -5121,10 +5223,10 @@ function _contApplyView() {
   f.stripWindow = { t0: left / pps, t1: (left + w) / pps };
   if (c.scale > 0) {
     const sc = f.els.scoreScroll;
-    const anchorX =
-      f.els.strip.getBoundingClientRect().left + (c.t * pps - left) - sc.getBoundingClientRect().left;
-    c.anchorX = anchorX;
+    c.stripOff = f.els.strip.getBoundingClientRect().left - sc.getBoundingClientRect().left;
     c.paneW = sc.clientWidth;
+    const anchorX = _contAnchorXFor(c.t * pps - left);
+    c.anchorX = anchorX;
     sc.scrollLeft = Math.round(c.padX + _contXAtTime(c.t) * c.scale - anchorX);
     _contCull();
     _contSyncColumn();
@@ -5444,7 +5546,9 @@ function _contFollowFrame(t) {
     if (u >= 1) c.glide = null;
     else off = c.glide.d0 * (1 - _easeInOut(u));
   }
-  _contSetAnchor(t + off);
+  // At the start the view stands where the piece's first notes are in it, and
+  // the playhead walks to the anchor.
+  _contSetAnchor(Math.max(t + off, _contClampT(0)));
   return false;
 }
 
@@ -5856,8 +5960,8 @@ function _stripRulerH() {
 const RULER_BG_ALPHA = 0.8;
 
 /** The loop on the strip's rulers (their own canvas, above the ticks): its
- *  stretch shaded, its end rules, and a grab tab inside each end; a loop
- *  turned off, a dashed outline. The tint over the lanes is the tick canvas's. */
+ *  stretch shaded, its end rules, and a grab tab inside each end (growing,
+ *  the start's only). The tint over the lanes is the tick canvas's. */
 function _paintLoopOnRulers(ctx, w, h, R, style) {
   const L = getLoop();
   if (!L) return;
@@ -5869,27 +5973,20 @@ function _paintLoopOnRulers(ctx, w, h, R, style) {
   const b = Math.min(w + 2, xb);
   const tab = Math.min(LOOP_TAB_PX, xb - xa);
   ctx.save();
+  const growing = isLoopGrowing();
   ctx.fillStyle = col;
-  ctx.strokeStyle = col;
-  if (L.on) {
-    ctx.globalAlpha = 0.35;
-    ctx.fillRect(a, 0, b - a, R);
-    ctx.fillRect(a, h - R, b - a, R);
-    ctx.globalAlpha = 0.8;
-    for (const x of [xa, xb]) {
-      ctx.fillRect(Math.round(x) - 0.5, 0, 1.5, R);
-      ctx.fillRect(Math.round(x) - 0.5, h - R, 1.5, R);
-    }
-    ctx.globalAlpha = 0.95;
-    for (const y of [0, h - R]) {
-      ctx.fillRect(xa, y, tab, R);
-      ctx.fillRect(xb - tab, y, tab, R);
-    }
-  } else {
-    ctx.globalAlpha = 0.7;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    for (const y of [0.5, h - R + 0.5]) ctx.strokeRect(xa + 0.5, y, xb - xa - 1, R - 1);
+  ctx.globalAlpha = 0.35;
+  ctx.fillRect(a, 0, b - a, R);
+  ctx.fillRect(a, h - R, b - a, R);
+  ctx.globalAlpha = 0.8;
+  for (const x of growing ? [xa] : [xa, xb]) {
+    ctx.fillRect(Math.round(x) - 0.5, 0, 1.5, R);
+    ctx.fillRect(Math.round(x) - 0.5, h - R, 1.5, R);
+  }
+  ctx.globalAlpha = 0.95;
+  for (const y of [0, h - R]) {
+    ctx.fillRect(xa, y, tab, R);
+    if (!growing) ctx.fillRect(xb - tab, y, tab, R);
   }
   ctx.restore();
 }
@@ -6276,7 +6373,9 @@ function _scrollScoreToSelection({ glide = true } = {}) {
   let dy = 0;
   if (left < sr.left + m) dx = -(sr.left + m - left);
   else if (right > sr.right - m) dx = right - (sr.right - m);
-  if (top < sr.top + m) dy = -(sr.top + m - top);
+  // Taller than the pane: the highest note first, as in the continuous view.
+  // (Going by either edge, a chord re-selected flipped between its ends.)
+  if (top < sr.top + m || bottom - top > sr.height - 2 * m) dy = top - (sr.top + m);
   else if (bottom > sr.bottom - m) dy = bottom - (sr.bottom - m);
   if (!dx && !dy) return;
   _scoreGlideTo(sc.scrollLeft + dx, sc.scrollTop + dy, glide && Math.max(Math.abs(dx), Math.abs(dy)) >= 2);
@@ -7635,10 +7734,11 @@ function _redrawOverlaysNow() {
       : null;
   let ticksDrawn = 0;
 
-  // The loop: a tint over the lanes between its ends and a rule at each.
-  // Its marks on the rulers (shading, grab tabs; off, a dashed outline, so a
-  // remembered loop is never invisible) are the ruler canvas's, above the
-  // ticks (_paintLoopOnRulers). Painted first: ticks sit on top.
+  // The loop: a tint over the lanes between its ends and a rule at each (a
+  // growing loop has no end rule yet: its end is the playhead). Its marks on
+  // the rulers (shading, grab tabs) are the ruler canvas's, above the ticks
+  // (_paintLoopOnRulers); its sign is a button at its foot (_placeLoopSign).
+  // Painted first: ticks sit on top.
   f.loopBand = null;
   const loopNow = getLoop();
   if (loopNow) {
@@ -7649,17 +7749,17 @@ function _redrawOverlaysNow() {
       const loopColor = style.getPropertyValue("--color-focus-ring").trim() || "#2563eb";
       const a = Math.max(-2, xa);
       const b = Math.min(w + 2, xb);
+      const growing = isLoopGrowing();
       ctx.fillStyle = loopColor;
-      if (loopNow.on) {
-        ctx.globalAlpha = 0.1;
-        ctx.fillRect(a, R, b - a, h - 2 * R);
-        ctx.globalAlpha = 0.8;
-        for (const x of [xa, xb]) ctx.fillRect(Math.round(x) - 0.5, R, 1.5, h - 2 * R);
-      }
+      ctx.globalAlpha = 0.1;
+      ctx.fillRect(a, R, b - a, h - 2 * R);
+      ctx.globalAlpha = 0.8;
+      for (const x of growing ? [xa] : [xa, xb]) ctx.fillRect(Math.round(x) - 0.5, R, 1.5, h - 2 * R);
       ctx.globalAlpha = 1;
-      f.loopBand = { x0: xa, x1: xb, on: loopNow.on }; // test surface
+      f.loopBand = { x0: xa, x1: xb, growing }; // test surface
     }
   }
+  _placeLoopSign(w);
 
   // Unscored-audio gaps: a hatched band across the lanes between the two
   // endpoint ticks — a SPAN, so none of the point glyphs — labelled when there
@@ -8002,6 +8102,35 @@ function _redrawOverlaysNow() {
 }
 
 /**
+ * The loop's sign: centred under the part of the band in view, sitting on
+ * the bottom ruler, as the listening view's sits at its waveform's foot.
+ * Hidden with no band in view. Only changed styles are written.
+ */
+function _placeLoopSign(w) {
+  const f = _fix;
+  const el = f.els.loopSign;
+  if (!el) return;
+  const b = f.loopBand;
+  const a = b ? Math.max(0, b.x0) : 0;
+  const z = b ? Math.min(w, b.x1) : 0;
+  if (!b || z - a < 1) {
+    if (!el.hidden) el.hidden = true;
+    f.loopSignAt = null; // test surface
+    return;
+  }
+  if (el.hidden) el.hidden = false;
+  const lanes = f.els.lanes;
+  const bottom = (lanes?.offsetTop || 0) + (lanes?.offsetHeight || 0); // the bottom ruler's top
+  const disc = el.offsetHeight || 20;
+  const left = `${Math.round((a + z) / 2)}px`;
+  const top = `${Math.round(bottom - disc - 2)}px`;
+  if (el.style.left !== left) el.style.left = left;
+  if (el.style.top !== top) el.style.top = top;
+  el.classList.toggle("loop-growing", !!b.growing);
+  f.loopSignAt = { x: (a + z) / 2, growing: !!b.growing }; // test surface
+}
+
+/**
  * The loop's bracket over the score: from its first onset's note to the next
  * onset's after its end, open (no end tick) where the loop runs on past the
  * page or the view. One reused element; only changed styles are written.
@@ -8010,7 +8139,7 @@ function _placeLoopBracket(groups, rootRect, scoreRect, colPx) {
   const f = _fix;
   const el = f.els.loopBracket;
   if (!el) return;
-  const s = activeLoop() ? _loopStrip() : null;
+  const s = _loopStrip(getLoop()); // growing too: it is drawn as it grows
   let place = null;
   if (s && f.groups.length) {
     const paneL = scoreRect.left - rootRect.x + colPx;
@@ -8499,6 +8628,8 @@ function _loopTimeAtX(x, free) {
 function _onLoopRulerDown(e, x) {
   const f = _fix;
   e.preventDefault();
+  // A ruler press takes over from a loop growing under L, as in listening.
+  if (isLoopGrowing()) clearLoop();
   const end = _loopEndAt(x);
   const L = getLoop();
   const d = {
@@ -8540,7 +8671,12 @@ function _onLoopRulerUp(e) {
   _endLoopDrag(f);
   if (d.moved) {
     const L = getLoop();
-    if (L) _announce(`Loop ${_loopLabel(L)}. L turns it off and on, Esc clears it.`);
+    if (L) {
+      // Drawn or adjusted: the playhead goes to the loop's start (the user,
+      // 2026-12-07), playing or not, as in the listening view.
+      _seekToLoopStart();
+      _announce(`Loop ${_loopLabel(L)}. L or Esc removes it.`);
+    }
     return;
   }
   // A click on a ruler: the playhead goes there, as on the empty strip.
@@ -8617,38 +8753,78 @@ function _barStartsQ() {
 }
 
 /**
- * L: loop what is marked, or turn the loop off and on. A multi-selection
- * that is not the loop already becomes it. A single selected onset inside
- * the loop (on or off) toggles it; outside it, or with no loop, loops the
- * onset's bar. Score-less, a single onset only toggles.
+ * L and the transport's loop button: the listening view's cycle (the user,
+ * 2026-12-07; 0.175.0), on the audition's playhead.
+ *   none    → L: a loop grows from the playhead; playback starts if stopped.
+ *   growing → L: it is set at the playhead and playback jumps to its start.
+ *   set     → L: it is removed; playback carries on.
+ * The playhead frames grow it (_schedulePlayheadFrame), a seek moves its end
+ * or removes it (_audSeek). It is not handed to the audition until set: a
+ * growing loop's end is the playhead, which the worklet would wrap at once.
  */
 function _loopKey() {
   const f = _fix;
-  const L = getLoop();
-  const toRef = (s) => ({ t0: _targetToRef(s.t0), t1: _targetToRef(s.t1) });
-  const same = (s) => {
-    const r = toRef(s);
-    return !!L && Math.abs(r.t0 - L.t0) < 1e-3 && Math.abs(r.t1 - L.t1) < 1e-3;
-  };
-  // Is the selected onset inside the loop (its ends in strip seconds)?
-  let inside = false;
-  if (L && !f.multiSel.size && f.selGroupIx != null && f.selGroupIx >= 0) {
-    const t = _groupStripTime(f.groups[f.selGroupIx]);
-    inside = t >= _refToTarget(L.t0) - 1e-6 && t < _refToTarget(L.t1) - 1e-6;
+  const a = f?.aud;
+  if (!a?.ready) return;
+  const state = loopState();
+  if (state === "set") {
+    clearLoop();
+    _announce("Loop removed.");
+    return;
   }
-  const sel = inside ? null : _selectionLoopSpan(true);
-  let made = null;
-  if (sel && !(sel.multi && same(sel))) made = toRef(sel);
-  else if (L) setLoopOn(!L.on);
-  if (made) setLoop(made.t0, made.t1);
-  const now = getLoop();
-  if (!now) {
+  if (state === "none") {
+    if (!a.playing) _audToggle(); // as the play button: may snap into the page
+    startGrowing(_targetToRef(_audPos()));
+    _announce("Loop started: press L again to set its end.");
+    return;
+  }
+  const L = finishGrowing(_targetToRef(_audPos()), LOOP_MIN_SEC);
+  if (!L) {
+    _announce("Loop too short: removed.");
+    return;
+  }
+  _seekToLoopStart();
+  _announce(`Loop ${_loopLabel(L)}.`);
+}
+
+/**
+ * Shift+L: loop what is marked (ruled 2026-12-07, kept from 0.165.0's L): a
+ * multi-selection up to the onset after it, or the selected onset's bar.
+ * Pressed again on the loop it made, the loop goes. Score-less, a single
+ * onset has no bar: several must be selected.
+ */
+function _loopSelectionKey() {
+  const f = _fix;
+  const L = activeLoop();
+  const sel = _selectionLoopSpan(true);
+  if (!sel) {
     _announce(
       f.qOn ? "Select an onset or several to loop them." : "Select several onsets to loop them.",
     );
-  } else {
-    _announce(now.on ? `Loop ${_loopLabel(now)}.` : "Loop off (L turns it back on).");
+    return;
   }
+  const r = { t0: _targetToRef(sel.t0), t1: _targetToRef(sel.t1) };
+  if (L && Math.abs(r.t0 - L.t0) < 1e-3 && Math.abs(r.t1 - L.t1) < 1e-3) {
+    clearLoop();
+    _announce("Loop removed.");
+    return;
+  }
+  setLoop(r.t0, r.t1);
+  _seekToLoopStart();
+  const now = getLoop();
+  if (now) _announce(`Loop ${_loopLabel(now)}.`);
+}
+
+/** The playhead to where the set loop plays from (its start, less the lead):
+ *  after it is drawn, set, or made (the user, 2026-12-07). */
+function _seekToLoopStart() {
+  const a = _fix?.aud;
+  if (!a?.ready) return;
+  _audSyncLoop(); // the span may not have reached the audition yet
+  const span = a.loopSpan;
+  if (!span) return;
+  _audSeek(span.a);
+  _schedulePlayheadFrame();
 }
 
 /** "bars 12–14" (or a time span score-less) for announcements. */
@@ -9613,6 +9789,9 @@ function _audSeek(t) {
   // edge (a section picked while the view is held) as playback walking out.
   if (_fix.cont) _fix.cont.prevPlayT = null;
   t = Math.min(Math.max(0, t), a.duration);
+  // A loop growing under L: its end follows the seek, or a seek to before
+  // its start removes it (as in listening).
+  if (isLoopGrowing()) seekWhileGrowing(_targetToRef(t));
   if (a.stretch) {
     a.pos = t;
     a.stretch.port.postMessage({ type: "seek", pos: t });
@@ -9656,9 +9835,9 @@ const LOOP_MIN_SEC = 0.1;
 const LOOP_TAB_PX = 6;
 const LOOP_GRAB_PX = 7;
 
-/** The active loop's musical ends in strip seconds, or null. */
-function _loopStrip() {
-  const L = activeLoop();
+/** A loop's musical ends in strip seconds, or null: by default the SET loop
+ *  (what the audition wraps; none while one grows). */
+function _loopStrip(L = activeLoop()) {
   if (!L || !_fix) return null;
   const t0 = _refToTarget(L.t0);
   const t1 = _refToTarget(L.t1);
@@ -9800,11 +9979,9 @@ function _audToggle() {
       _fix.cont.prevPlayT = null;
       _fix.cont.glide = null;
     }
-    const loop = _fix.aud.loopSpan;
-    if (loop) {
-      // A loop rules the play: from outside it, playback starts at its start.
-      if (!_inLoop(_audPos(), loop)) _audSeek(loop.a);
-    } else if (_pageOnly) _snapIntoPage();
+    // A loop does not move the play (0.175.0, as in listening): from before
+    // it, playback runs into it and loops; from after its end, it runs on.
+    if (_pageOnly && !_fix.aud.loopSpan) _snapIntoPage();
     _audPlay();
   }
 }
@@ -9830,6 +10007,8 @@ function _schedulePlayheadFrame() {
     a.raf = 0;
     _paintPlayhead();
     if (a.playing) {
+      // A loop growing under L: its end is the playhead.
+      if (isLoopGrowing()) growTo(_targetToRef(_audPos()));
       _followPlayback();
       _schedulePlayheadFrame();
     }
@@ -13064,21 +13243,22 @@ function _onFixKeydown(e) {
     case "Escape":
       if (hadPendingNudge) _cancelPendingNudge();
       else if (f.loopDrag) _endLoopDrag(f);
-      else if (getLoop()) {
-        clearLoop(); // first Escape forgets the loop…
-        _announce("Loop cleared.");
+      else if (clearLoop()) {
+        // first Escape removes the loop, growing or set…
+        _announce("Loop removed.");
       } else if (f.multiSel.size) {
         f.multiSel.clear(); // …the next drops the multi-selection…
         _scheduleRedraw();
       } else exitFixMode(); // …a bare one exits
       break;
     case "KeyL":
-      if (e.altKey || e.shiftKey) {
+      if (e.altKey) {
         handled = false;
         break;
       }
       _commitPendingNudge();
-      _loopKey();
+      if (e.shiftKey) _loopSelectionKey(); // what is marked (ruled 2026-12-07)
+      else _loopKey(); // the listening view's cycle
       break;
     default:
       handled = false;
@@ -13552,6 +13732,8 @@ export function fixTestState() {
     loopSpan: f.aud?.loopSpan ? { ...f.aud.loopSpan } : null,
     loopBand: f.loopBand ? { ...f.loopBand } : null,
     loopBracket: f.loopBracketAt ? { ...f.loopBracketAt } : null,
+    loopState: loopState(),
+    loopSign: f.loopSignAt ? { ...f.loopSignAt } : null,
     loopPin: f.cont?.lastLoopPin ? { ...f.cont.lastLoopPin } : null,
     laneWave: _laneWave,
     prefsTaken: _prefsTaken,
@@ -13730,9 +13912,13 @@ export const fixTestControl = {
   pause: () => _audPause(),
   pos: () => _audPos(),
   /** The loop region from strip seconds (null t0: forget it). */
+  /** As a ruler draw: the loop set, the playhead at its start. */
   setLoop(t0, t1) {
     if (t0 == null) clearLoop();
-    else setLoop(_targetToRef(t0), _targetToRef(t1));
+    else {
+      setLoop(_targetToRef(t0), _targetToRef(t1));
+      _seekToLoopStart();
+    }
   },
   /** The stretch worklet's own head (~12 Hz), or null. */
   workletPos: () => _fix?.aud?.workletPos ?? null,

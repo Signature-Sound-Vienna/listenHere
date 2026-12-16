@@ -1,7 +1,8 @@
 // engine/markers.js
 //
 // Marker rendering and interaction: draw the marker overlays on every waveform,
-// keep the active one highlighted, handle marker clicks, and persist the marker
+// keep the active one highlighted, keep marker clicks off the waveform
+// underneath (listen.js tells a click from a drag), and persist the marker
 // list into the alignment JSON.
 //
 // Holds NO state of its own — the marker list and the active index live in the
@@ -11,8 +12,8 @@
 //
 // Extracted from listen.js (Phase 1 refactor, increment 13). Behaviour-preserving.
 //
-// Deliberately left in listen.js: seekCloseListeningTo (shared with region-start
-// navigation), enterCloseListeningMode/exitCloseListeningMode (their own cluster),
+// Deliberately left in listen.js: seekAndReveal (shared with region-start
+// navigation), selectMarker/clearSelection (the selection cluster),
 // updateMarkBtnTooltip (transport button, already part of the public API), the
 // nudge constants (used by the keyboard handler), and _showMarkerDurations (it
 // feeds _measureElements, so it belongs to the Shift-measure cluster).
@@ -22,13 +23,10 @@ import {
   currentAudioIx,
   markers,
   activeMarkerIx,
-  setActiveMarkerIx,
-  closeListeningMode,
   dragMarkersEnabled,
   loadedAlignmentJSON,
   getCorrespondingTime,
-  enterCloseListeningMode,
-  seekCloseListeningTo,
+  seekAndReveal,
   updateMarkBtnTooltip,
 } from "../listen.js";
 import {
@@ -37,7 +35,7 @@ import {
 } from "./zoom-scroll.js";
 import { waveformViews } from "./waveform-view.js";
 
-// Redraws all markers on all wavesurfers, highlighting the active marker in close-listening mode
+// Redraws all markers on all wavesurfers, highlighting the selected marker
 export function redrawAllMarkers() {
   const _style = getComputedStyle(document.documentElement);
   const markerColor       = _style.getPropertyValue("--color-marker").trim()        || "red";
@@ -47,8 +45,11 @@ export function redrawAllMarkers() {
     ensureWfLabel(ws);
     markers.forEach((m, i) => {
       const t = getCorrespondingTime(ws, m);
-      const color = closeListeningMode && activeMarkerIx === i ? markerActiveColor : markerColor;
-      addMarker(ws, { time: t, color, alignIx: m });
+      const color = activeMarkerIx === i ? markerActiveColor : markerColor;
+      const el = addMarker(ws, { time: t, color, alignIx: m });
+      // Delete acts on the selected marker, so it must stand out by more
+      // than a darker red: .selected draws it wider (default.css).
+      if (el && activeMarkerIx === i) el.classList.add("selected");
     });
   });
   // Re-apply draggable visual class after DOM recreation
@@ -78,7 +79,12 @@ export function addMarker(
   marker.className = "ws-marker";
   marker.dataset.time = time;
   marker.dataset.position = position;
-  if (alignIx != null) marker.dataset.alignIx = alignIx;
+  if (alignIx != null) {
+    marker.dataset.alignIx = alignIx;
+    // A user marker is draggable from birth (always, since ruling D4), so its
+    // widened hit area exists before any redraw toggles the class.
+    if (dragMarkersEnabled) marker.classList.add("draggable");
+  }
   marker.style.left = `${leftPx}px`;
   marker.style.color = color;
   if (label) {
@@ -87,42 +93,19 @@ export function addMarker(
     lbl.textContent = label;
     marker.appendChild(lbl);
   }
-  marker.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    _onMarkerClick(filename, marker);
-  });
+  // A click on a marker is listen.js's: the mousedown/mouseup pair on
+  // #waveforms tells a click (select) from a drag (move). Stop it here so the
+  // waveform underneath doesn't also take it as a click.
+  marker.addEventListener("click", (ev) => ev.stopPropagation());
   // Append to the overlay inner div (scrolls with the waveform)
   const overlayInner = waveformViews[filename]?.ow?.inner;
   (overlayInner || wfEl).appendChild(marker);
   return marker;
 }
 
-// Private to this module: the only caller is the click handler addMarker wires up.
-function _onMarkerClick(filename, markerEl) {
-  if (markerEl.dataset.position === "top") return;
-  const alignIxStr = markerEl.dataset.alignIx;
-  if (alignIxStr == null) return;
-  // If drag markers is enabled, let the mousedown handler on #waveforms
-  // handle it (start a drag instead of seeking/entering close-listening).
-  if (dragMarkersEnabled) return;
-  const alignmentIx = parseInt(alignIxStr);
-  const markerArrayIx = markers.indexOf(alignmentIx);
-  if (markerArrayIx > -1) {
-    if (closeListeningMode) {
-      setActiveMarkerIx(markerArrayIx);
-      redrawAllMarkers();
-      seekToActiveMarker();
-    } else {
-      enterCloseListeningMode(markerArrayIx);
-    }
-  } else {
-    console.error("Could not find marker with alignIx", alignmentIx);
-  }
-}
-
 export function seekToActiveMarker() {
   if (activeMarkerIx == null || !currentAudioIx) return;
-  seekCloseListeningTo(getCorrespondingTime(currentAudioIx, markers[activeMarkerIx]));
+  seekAndReveal(getCorrespondingTime(currentAudioIx, markers[activeMarkerIx]));
   updateMarkBtnTooltip();
 }
 

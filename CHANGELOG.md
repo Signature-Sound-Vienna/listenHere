@@ -1,5 +1,48 @@
 # Listen Here! CHANGELOG.md
 
+### 0.175.0 -- Correction: the loop works as in the listening view
+
+* L in correction mode is the listening view's: the first L starts playback and a loop grows from the playhead, the second sets it and jumps to its start, the third removes it (playback carries on). While it grows, a seek forward keeps its start, a seek back pulls its end, and a seek to before its start removes it. A growing loop is not handed to the time-stretch player, so it cannot wrap at the playhead.
+* Shift+L loops the selection, as L did: a multi-selection up to the next onset, or the selected onset's bar. Pressed again on the loop it made, it removes it.
+* There is no off state: the dashed outline is gone. A drawn, set, or Shift+L loop puts the playhead at its start. Played from before the loop, playback runs into it; from after its end, it runs on (it used to jump to the start).
+* The loop shows the listening view's signs: its sign at the foot of the band (green on the blue disc, amber while growing, struck through on hover; a click removes it), and the transport's loop button, now shown in correction too, last in the row (its square buttons a little narrower, so the eight fit inside the pill's rounded ends). A growing loop has no end rule or end tab.
+* The growing state lives in engine/loop-region.js, shared by both views.
+* Continuous score: at either end of the piece the view goes as far as the score needs, not only the strip, so a loop at the start no longer leaves its active notes outside the pane or behind the sticky clef column.
+* Page view: a chord taller than the pane shows its highest note each time it is selected; re-selected (by a loop's wrap, say), it flipped between its top and its bottom.
+* Testing: 43.99 rewritten, 43.104 and 43.105 new, 43.100 and 65.1 adjusted.
+
+### 0.173.0 -- Listening controls, step 2b: the loop region in the listening view
+
+* Drag along a waveform's time ruler to draw a loop; it shows as a band on every recording, each mapped through its own alignment, with a loop sign at its foot, styled like the transport loop button (on a round blue disc: green and glowing when set, amber and pulsing while growing; struck through in red on hover, and a click removes the loop). Drawing or moving an end puts the playhead at the loop's start. Playback crossing its end from inside wraps to its start (played from after the end, it runs on). A click on the ruler still seeks. The ruler is the loop's in annotation mode too.
+* L loops by ear (the user's design, 2026-12-07): the first L starts playback and a loop grows from the playhead; the second sets it and jumps back to its start; the third removes it, playback carrying on; the fourth starts a new one. A loop button beside the marker button in the transport does the same, its state shown (amber and pulsing while growing; green with a soft glow on a disc like the play button's while set, struck through on hover since a click then removes the loop). While it grows, a jump forward keeps its start, a jump back pulls its end back, and a jump to before its start ends it. Esc removes the loop at any point, before it clears a selection. There is no "off" state in the listening view. PageUp and PageDown also stop at the start of a set loop.
+* The loop is correction mode's (0.165.0), on the reference timeline: a loop drawn in one view shows in the other.
+* Every annotation card ends in a loop button: it loops and plays the annotation, and lights while the loop is that annotation's; pressed again, the loop goes. Moving or replacing the loop puts it out.
+* The wrap is a seek, so it can click at the seam; correction mode wraps seamlessly inside its time-stretch player, which the listening view does not use. It needs the tab visible.
+* After a first look (the user, 2026-12-07): markers are back to 2 px, unselected ones at half strength, the selected one 3 px; the moved marker flashes twice, quickly and thinly; the "Marker moved" toast sits in the gap below the waveform, under the marker (kept inside the waveform's width); the restart option is called **Compare from marker** and fits on one line; the hover time box is drawn above the markers; the group dialog's tab bar no longer shows a scrollbar.
+* The loop sign is drawn for the app (an SVG in engine/loop-view.js, which also fills the transport button), not a font glyph. Correction mode does not show the transport loop button yet.
+* Testing: spec 65 new (13 tests).
+
+### 0.171.0 -- Listening controls, step 2: close listening becomes a marker selection
+
+* Close-listening mode, its checkbox, and the C key are gone. One marker or annotation region start is **selected** instead: clicking a marker selects it and moves the playhead there (it no longer switches a mode on); placing a marker selects it; PageUp/PageDown step through markers and region starts; a card click selects its first region start; Esc clears. The selected marker is drawn wider.
+* Delete/Backspace delete the selected marker at any time, leaving nothing selected. Paused at it, Shift(+Alt)+arrows nudge it and the Mark button removes it; elsewhere arrows always seek. Home/End go to the start/end.
+* **Compare from marker** (checkbox, off by default) keeps close listening's restart at the selected marker or region start.
+* A card click plays once: the region no longer loops (it looped only while close listening was on, which a marker click turned on unseen).
+* M on an existing marker selects it instead of stacking a duplicate. Letter shortcuts follow the typed character, so M works on AZERTY.
+* Testing: spec 07 rewritten as 07-marker-selection (22 tests).
+
+### 0.169.0 -- Listening controls, step 1: markers always draggable, Revert moved, New group
+
+* Markers are always draggable; the **Drag Markers** checkbox and its hints are gone. A press must land within 6 px of the line and move 5 px to become a drag (less is a click). While dragging, a dashed line keeps the start and a label shows the shift; Esc cancels. After a move or a run of Shift+arrow nudges, a toast says how far the marker moved, with Undo, and the marker flashes.
+* **Revert alignment edits** left the listening controls. As **Revert to the alignment as loaded…** it is in the correction chooser's footer and, as before, in a correction session's Edits panel; its confirm says it also restores the markers.
+* **+ New group** scrolls the new group into view and focuses its empty name field (placeholder "New group"). On Apply an unnamed group becomes "Group N" and a repeated name gets a suffix. Esc in a field of the group dialog leaves the field; a second Esc closes.
+* Testing: 8.1, 8.2, 8.7 rewritten; 8.2b–8.2d, 8.7b, 9.18 new; 9.17 adjusted (two Escs). Specs 08, 09, 19, 22, 31 and 43.15/43.79 pass on both browsers. Full suite, both browsers: 1,482 passed, 4 skipped, 3 failed — the known Firefox failures 45.7, 45.11, and 50.3.
+
+### 0.167.2 -- Exhibit: the programme's type no smaller than it needs to be
+
+* The by-year explorer judges whether a programme fits by its items' boxes rather than by scrollHeight, which Chromium and Firefox round 1–2 px past a list that fits. Chromium set the longest programme two type steps smaller than needed, and Firefox set it at the smallest step and flagged it as overflowing. WebKit, the kiosk's engine, was already right and is unchanged.
+* Testing: 45.7 (now also checks the chosen step) and 45.11 measure the same way; 50.3 taps a hit-tested point on the far half instead of a band seam. The three Firefox failures are fixed; specs 45 and 50 pass on both browsers (48).
+
 ### 0.167.1 -- Correction: no re-base onto a score whose length changed
 
 * The re-base across added or removed events is refused when the piece's length changed: a bar inserted or deleted, or a meter changed, shifts everything after it, and matching by score position would tie later events to the wrong music. Simulated on Werner Goebl's Fledermaus alignment, one inserted bar left 1,013 of 1,345 later events matched to the wrong bar, under the 90 % rule's reach. The #41 grace fix keeps the length and still re-bases (9 added, 0 removed).
